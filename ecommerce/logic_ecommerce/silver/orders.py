@@ -5,9 +5,12 @@ from pyspark.sql.functions import (
     col,
     concat,
     lit,
+    lpad,
     max as spark_max,
     monotonically_increasing_id,
     month,
+    regexp_replace,
+    round as spark_round,
     row_number,
     sum,
     trim,
@@ -181,6 +184,11 @@ def prepare_orders_data(
         )
     )
 
+    order_user_id_norm = when(
+        trim(col("os.USER_ID")).rlike(r"^\d+(\.0)?$"),
+        lpad(regexp_replace(trim(col("os.USER_ID")), r"\.0$", ""), 10, "0"),
+    ).otherwise(upper(trim(col("os.USER_ID"))))
+
     joined_orders = (
         orders_with_status.alias("os")
         .join(
@@ -195,7 +203,7 @@ def prepare_orders_data(
         )
         .join(
             silver_users.alias("u"),
-            (upper(trim(col("os.USER_ID"))) == upper(trim(col("u.USER_ID"))))
+            (order_user_id_norm == upper(trim(col("u.USER_ID"))))
             & (col("os.effective_created_at") >= col("u.VALID_FROM"))
             & (
                 (col("os.effective_created_at") < col("u.VALID_TO"))
@@ -210,9 +218,9 @@ def prepare_orders_data(
     orders_selected = joined_orders.select(
         monotonically_increasing_id().alias("ORDER_SURROGATE_KEY"),
         col("os.ORDER_ID").alias("ORDER_ID"),
-        (coalesce(col("it.ITEMS_TOTAL"), lit(0.00)) + clean_shipping_cost).alias(
-            "TOTAL_AMOUNT"
-        ),
+        spark_round(
+            coalesce(col("it.ITEMS_TOTAL"), lit(0.00)) + clean_shipping_cost, 2
+        ).alias("TOTAL_AMOUNT"),
         clean_shipping_cost.alias("FREIGHT_VALUE"),
         col("od.SHIPPING_METHOD").alias("SHIPPING_METHOD"),
         col("os.effective_created_at").alias("CREATED_AT_TIMESTAMP"),

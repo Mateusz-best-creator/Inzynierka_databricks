@@ -2,6 +2,8 @@ from pyspark.sql import DataFrame, SparkSession
 from pyspark.sql.functions import (
     coalesce,
     col,
+    round as spark_round,
+    row_number,
     countDistinct,
     greatest,
     hour,
@@ -14,7 +16,7 @@ from pyspark.sql.functions import (
     unix_timestamp,
     when,
 )
-
+from pyspark.sql.window import Window
 from ecommerce.common_functions.config_utils import get_config, set_logger
 from ecommerce.common_functions.delta_utils import create_table, optimize_vacuum_table
 
@@ -51,25 +53,38 @@ def prepare_fact_sales_data(
         Gold fact_sales DataFrame with surrogate foreign keys, revenue, margin, weight, volume, and SLA timings.
     """
 
-    payments_agg = (
-        silver_payments.groupBy("ORDER_ID")
-        .agg(
-            _max("PAYMENT_INSTALLMENTS").alias("payment_installments_count"),
-            countDistinct("PAYMENT_TYPE").alias("payment_methods_used_count"),
-            _max("PAYMENT_TYPE").alias("primary_payment_type"),
+    payment_rank_win = Window.partitionBy("ORDER_ID").orderBy(
+        col("PAYMENT_INSTALLMENTS").desc_nulls_last(),
+        col("PAYMENT_TYPE").asc_nulls_last(),
+    )
+
+    primary_payments = (
+        silver_payments.withColumn("rn", row_number().over(payment_rank_win))
+        .filter(col("rn") == 1)
+        .select(
+            col("ORDER_ID"),
+            col("PAYMENT_TYPE").alias("primary_payment_type"),
+            col("PAYMENT_INSTALLMENTS").alias("payment_installments_count"),
         )
-        .withColumn(
-            "installment_tier",
-            when(
-                coalesce(col("payment_installments_count"), lit(1)) <= 1,
-                lit("Single Payment"),
-            )
-            .when(
-                col("payment_installments_count").between(2, 3),
-                lit("2-3 Installments"),
-            )
-            .otherwise(lit("4+ Installments")),
+    )
+
+    payment_counts = silver_payments.groupBy("ORDER_ID").agg(
+        countDistinct("PAYMENT_TYPE").alias("payment_methods_used_count")
+    )
+
+    payments_agg = primary_payments.join(
+        payment_counts, on="ORDER_ID", how="left"
+    ).withColumn(
+        "installment_tier",
+        when(
+            coalesce(col("payment_installments_count"), lit(1)) <= 1,
+            lit("Single Payment"),
         )
+        .when(
+            col("payment_installments_count").between(2, 3),
+            lit("2-3 Installments"),
+        )
+        .otherwise(lit("4+ Installments")),
     )
 
     has_processing_ts = "PROCESSING_TIMESTAMP" in silver_orders.columns
@@ -131,6 +146,12 @@ def prepare_fact_sales_data(
         .withColumn(
             "shipping_method_clean", coalesce(col("SHIPPING_METHOD"), lit("Standard"))
         )
+        .withColumn(
+            "discount_status",
+            when(coalesce(col("DISCOUNT"), lit(0.0)) > 0, lit("Discounted")).otherwise(
+                lit("Full Price")
+            ),
+        )
         .withColumn("order_date", to_date("CREATED_AT_TIMESTAMP"))
         .withColumn("paid_date", to_date("PAID_TIMESTAMP"))
         .withColumn("shipped_date", to_date("SHIPPED_TIMESTAMP"))
@@ -172,7 +193,16 @@ def prepare_fact_sales_data(
         dpt_dedup = dim_payment_type.dropDuplicates(["PAYMENT_TYPE_NAME"])
         dpt_join_cond = col("sm.primary_payment_type") == col("dpt.PAYMENT_TYPE_NAME")
 
-    dsc_dedup = dim_sales_context.dropDuplicates(["SHIPPING_METHOD"])
+    if "DISCOUNT_STATUS" in dim_sales_context.columns:
+        dsc_dedup = dim_sales_context.dropDuplicates(
+            ["SHIPPING_METHOD", "DISCOUNT_STATUS"]
+        )
+        dsc_join_cond = (
+            col("sm.shipping_method_clean") == col("dsc.SHIPPING_METHOD")
+        ) & (col("sm.discount_status") == col("dsc.DISCOUNT_STATUS"))
+    else:
+        dsc_dedup = dim_sales_context.dropDuplicates(["SHIPPING_METHOD"])
+        dsc_join_cond = col("sm.shipping_method_clean") == col("dsc.SHIPPING_METHOD")
 
     fact_df = (
         sales_measures.alias("sm")
@@ -225,7 +255,7 @@ def prepare_fact_sales_data(
         )
         .join(
             dsc_dedup.alias("dsc"),
-            col("sm.shipping_method_clean") == col("dsc.SHIPPING_METHOD"),
+            dsc_join_cond,
             "left",
         )
         .join(

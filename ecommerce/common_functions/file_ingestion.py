@@ -122,7 +122,18 @@ def read_excel_file(
     )
     stream = io.BytesIO(blob_client.download_blob().readall())
 
-    df = pd_read_excel(stream)
+    string_cols = {
+        field.name: str
+        for field in schema.fields
+        if isinstance(field.dataType, StringType)
+    }
+
+    df = pd_read_excel(stream, dtype=string_cols)
+
+    for col_name in string_cols:
+        if col_name in df.columns:
+            df[col_name] = df[col_name].where(df[col_name].notna(), None)
+
     return spark.createDataFrame(data=df, schema=schema)
 
 
