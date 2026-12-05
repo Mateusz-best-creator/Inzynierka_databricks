@@ -48,26 +48,29 @@ def set_logger(log_level: int = logging.INFO) -> logging.Logger:
     return logger
 
 
-def get_root_path(start_path: str, marker: str = "databricks.yml") -> str:
-    """Finds the project root directory containing the specified marker file.
+def get_root_path(start_path: str | None = None, marker: str = "databricks.yml") -> str:
+    """Finds the project root directory containing marker or ecommerce/table_properties."""
+    module_root = Path(__file__).resolve().parent.parent.parent
+    candidates = [module_root]
+    if start_path:
+        p = Path(start_path).resolve()
+        candidates.append(p if p.is_dir() else p.parent)
 
-    Args:
-        start_path: Starting file or directory path from which to search upward.
-        marker: Target file or directory name identifying the project root.
+    for base in candidates:
+        curr = base
+        while True:
+            if (curr / marker).exists() or (
+                curr / "ecommerce" / "table_properties"
+            ).exists():
+                return str(curr)
+            if curr.parent == curr:
+                break
+            curr = curr.parent
 
-    Returns:
-        Resolved path to the project root directory as a string.
+    if (module_root / "table_properties").exists():
+        return str(module_root.parent)
 
-    Raises:
-        ValueError: If marker is not found in start_path or any parent
-            directory.
-    """
-    path = Path(start_path).resolve()
-    while not (path / marker).exists():
-        if path.parent == path:
-            raise ValueError(f"Marker file not found: {marker}")
-        path = path.parent
-    return str(path)
+    raise ValueError(f"Marker file not found: {marker}")
 
 
 def get_config_path(root_path: str, layer: str, env: str, config_filename: str):
@@ -163,7 +166,7 @@ def get_bronze_config(
             blob_path = file_config[table_name]["blob_name"]
             excel_properties = {
                 "sheet_name": sheet_name,
-                "STORAGE_ACCOUNT_NAME": "ecommerce4kllac",
+                "STORAGE_ACCOUNT_NAME": "ecommerce2026mt",
                 "CONTAINER_NAME": container_name,
                 "BLOB_NAME": blob_path,
             }
@@ -237,7 +240,7 @@ def get_config(env: str, layer: str, config_filename: str) -> list[dict]:
     """
 
     logger = set_logger()
-    root_project_path = get_root_path(__name__)
+    root_project_path = get_root_path(str(Path(__file__).resolve()))
     config_path = get_config_path(root_project_path, layer, env, config_filename)
     default_config_path = get_default_config_path(
         root_project_path, "default_properties.json"

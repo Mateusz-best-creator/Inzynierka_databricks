@@ -9,7 +9,7 @@
   "bronze": {
     "dev": {
       "catalog": "databricks_dev_domain",
-      "external_storage_account": "ecommerce4kllac",
+      "external_storage_account": "ecommerce2026mt",
       "external_container": "bronzelayer"
     }
   },

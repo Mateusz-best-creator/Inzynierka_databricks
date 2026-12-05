@@ -213,7 +213,7 @@ def test_prepare_fact_sales_financial_metrics_and_aggregations(
         schema=SILVER_ORDERS_SCHEMA,
     )
     silver_payments = spark.createDataFrame(
-        [("ORD-1", 1, "CREDIT_CARD"), ("ORD-1", 3, "BLIK")],
+        [("ORD-1", 3, "CREDIT_CARD"), ("ORD-1", 1, "BLIK")],
         schema=SILVER_PAYMENTS_SCHEMA,
     )
     silver_users = spark.createDataFrame(
