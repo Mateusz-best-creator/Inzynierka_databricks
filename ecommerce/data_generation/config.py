@@ -15,7 +15,7 @@ OUTPUT_DIRECTORY = os.path.join(SCRIPT_DIR, "generated_combined_data")
 # GLOBAL CONFIGURATION & TOGGLES
 # -----------------------------------------------------------------------------
 RANDOM_SEED: int | None = None  # Set to an integer for reproducible builds
-INJECT_ERRORS = False  # Set to True for pipeline sanitization tests
+INJECT_ERRORS = True  # Set to True for pipeline sanitization tests
 
 NUMBER_OF_USERS = 25000
 NUMBER_OF_LOCATIONS = 5000

@@ -5,7 +5,7 @@
     ],
     "payment_details": {
         "storage_type": "azure_storage_account",
-        "storage_account_name": "ecommerce4kllac",
+        "storage_account_name": "ecommerce2026mt",
         "container_name": "rawdatastorage",
         "file_format": "csv",
         "container_folder_path": "payments_data",
@@ -47,7 +47,7 @@
     },
     "payment_status_history": {
         "storage_type": "azure_storage_account",
-        "storage_account_name": "ecommerce4kllac",
+        "storage_account_name": "ecommerce2026mt",
         "container_name": "rawdatastorage",
         "file_format": "csv",
         "container_folder_path": "payments_data",

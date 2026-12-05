@@ -1,7 +1,8 @@
+import pandas as pd
 from pandas import read_excel as pd_read_excel
 import io
 from typing import Any
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 
 from azure.storage.blob import BlobServiceClient
 
@@ -93,6 +94,10 @@ def read_excel_file(
 ) -> DataFrame:
     """Downloads an Excel blob from Azure Blob Storage and converts it to a DataFrame.
 
+    Values are converted to native Python types (datetime, date, int, float, str,
+    None) per the target schema before being handed to Spark, so Spark never
+    receives pandas-specific objects such as pandas.Timestamp, NaT or NaN.
+
     Args:
         spark: Active SparkSession used to create the DataFrame.
         dbutils: Databricks utility object used to retrieve the storage account access key.
@@ -116,7 +121,6 @@ def read_excel_file(
     )
 
     blob_service_client = BlobServiceClient.from_connection_string(CONNECTION_STRING)
-
     blob_client = blob_service_client.get_blob_client(
         container=CONTAINER_NAME, blob=BLOB_NAME
     )
@@ -130,11 +134,42 @@ def read_excel_file(
 
     df = pd_read_excel(stream, dtype=string_cols)
 
-    for col_name in string_cols:
-        if col_name in df.columns:
-            df[col_name] = df[col_name].where(df[col_name].notna(), None)
+    # NaN / NaT / pd.NA -> None, as plain Python objects
+    df = df.astype(object).where(df.notna(), None)
+    records = df.to_dict(orient="records")
 
-    return spark.createDataFrame(data=df, schema=schema)
+    def _convert(value: Any, data_type: Any) -> Any:
+        if value is None:
+            return None
+        if isinstance(data_type, TimestampType):
+            if isinstance(value, pd.Timestamp):
+                return value.to_pydatetime()
+            if isinstance(value, datetime):
+                return value
+            return pd.to_datetime(value).to_pydatetime()
+        if isinstance(data_type, DateType):
+            if isinstance(value, datetime):  # also covers pd.Timestamp
+                return value.date()
+            if isinstance(value, date):
+                return value
+            return pd.to_datetime(value).date()
+        if isinstance(data_type, IntegerType):
+            return int(value)
+        if isinstance(data_type, DoubleType):
+            return float(value)
+        return value
+
+    rows = [
+        tuple(_convert(rec.get(f.name), f.dataType) for f in schema.fields)
+        for rec in records
+    ]
+
+    prev_arrow = spark.conf.get("spark.sql.execution.arrow.pyspark.enabled", "false")
+    spark.conf.set("spark.sql.execution.arrow.pyspark.enabled", "false")
+    try:
+        return spark.createDataFrame(data=rows, schema=schema)
+    finally:
+        spark.conf.set("spark.sql.execution.arrow.pyspark.enabled", prev_arrow)
 
 
 def read_file(

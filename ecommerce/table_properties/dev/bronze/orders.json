@@ -8,7 +8,7 @@
     ],
     "order_details": {
         "storage_type": "azure_storage_account",
-        "storage_account_name": "ecommerce4kllac",
+        "storage_account_name": "ecommerce2026mt",
         "container_name": "rawdatastorage",
         "file_format": "excel",
         "container_folder_path": "orders_data",
@@ -42,7 +42,7 @@
     },
     "order_item_pricing": {
         "storage_type": "azure_storage_account",
-        "storage_account_name": "ecommerce4kllac",
+        "storage_account_name": "ecommerce2026mt",
         "container_name": "rawdatastorage",
         "file_format": "excel",
         "container_folder_path": "orders_data",
@@ -71,7 +71,7 @@
     },
     "order_items": {
         "storage_type": "azure_storage_account",
-        "storage_account_name": "ecommerce4kllac",
+        "storage_account_name": "ecommerce2026mt",
         "container_name": "rawdatastorage",
         "file_format": "excel",
         "container_folder_path": "orders_data",
@@ -110,7 +110,7 @@
     },
     "order_status_history": {
         "storage_type": "azure_storage_account",
-        "storage_account_name": "ecommerce4kllac",
+        "storage_account_name": "ecommerce2026mt",
         "container_name": "rawdatastorage",
         "file_format": "excel",
         "container_folder_path": "orders_data",
@@ -159,7 +159,7 @@
     },
     "orders": {
         "storage_type": "azure_storage_account",
-        "storage_account_name": "ecommerce4kllac",
+        "storage_account_name": "ecommerce2026mt",
         "container_name": "rawdatastorage",
         "file_format": "excel",
         "container_folder_path": "orders_data",
