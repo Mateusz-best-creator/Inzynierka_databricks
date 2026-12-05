@@ -48,9 +48,7 @@ def set_logger(log_level: int = logging.INFO) -> logging.Logger:
     return logger
 
 
-def get_root_path(
-    start_path: str | None = None, marker: str = "databricks.yml"
-) -> str:
+def get_root_path(start_path: str | None = None, marker: str = "databricks.yml") -> str:
     """Finds the project root directory containing marker or ecommerce/table_properties."""
     module_root = Path(__file__).resolve().parent.parent.parent
     candidates = [module_root]
@@ -61,7 +59,9 @@ def get_root_path(
     for base in candidates:
         curr = base
         while True:
-            if (curr / marker).exists() or (curr / "ecommerce" / "table_properties").exists():
+            if (curr / marker).exists() or (
+                curr / "ecommerce" / "table_properties"
+            ).exists():
                 return str(curr)
             if curr.parent == curr:
                 break
