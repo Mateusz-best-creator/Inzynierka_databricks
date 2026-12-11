@@ -1,9 +1,20 @@
+"""Generates synthetic user domain tables and SCD Type 2 history records.
+
+Builds user records, demographic profiles, contact details, physical
+locations, user-to-location address histories, and account status histories.
+"""
+
+from datetime import date, datetime
 import random
-from datetime import date
+
 import config
 import utils
 
-STATUS_DESCRIPTIONS = {
+TERMINATION_STATUSES = ("BANNED", "DELETED")
+STATUS_VERSION_WEIGHTS = [55, 25, 12, 8]
+LOCATION_VERSION_WEIGHTS = [60, 25, 15]
+
+STATUS_DESCRIPTIONS: dict[tuple[str, str], list[str]] = {
     ("ACTIVE", "INACTIVE"): [
         "User voluntarily deactivated the account.",
         "User temporarily disabled the account.",
@@ -28,8 +39,17 @@ STATUS_DESCRIPTIONS = {
 }
 
 
-def choose_next_status(current_status):
-    if current_status in ("BANNED", "DELETED"):
+def choose_next_status(current_status: str) -> str | None:
+    """Samples the next account status based on the current status.
+
+    Args:
+        current_status: Current user account status (for example ACTIVE or
+            SUSPENDED).
+
+    Returns:
+        Next status string, or None if current_status is terminal or invalid.
+    """
+    if current_status in TERMINATION_STATUSES:
         return None
 
     if current_status == "ACTIVE":
@@ -51,7 +71,16 @@ def choose_next_status(current_status):
     return random.choice(choices)
 
 
-def get_status_description(previous_status, new_status):
+def get_status_description(previous_status: str, new_status: str) -> str:
+    """Returns a description for an account status transition.
+
+    Args:
+        previous_status: Status prior to the transition.
+        new_status: Status after the transition.
+
+    Returns:
+        Descriptive message explaining the status change.
+    """
     descriptions = STATUS_DESCRIPTIONS.get((previous_status, new_status))
     if descriptions:
         return random.choice(descriptions)
@@ -60,12 +89,27 @@ def get_status_description(previous_status, new_status):
     return f"Account status changed from {previous_status} to {new_status}."
 
 
-def generate_status_history(created_at, number_of_versions):
+def generate_status_history(
+    created_at: datetime, number_of_versions: int
+) -> list[dict]:
+    """Generates an SCD Type 2 account status timeline starting at created_at.
+
+    Stops generating further transitions once a terminal status (BANNED or
+    DELETED) is reached.
+
+    Args:
+        created_at: Timestamp when the user account was created.
+        number_of_versions: Maximum number of status versions to generate.
+
+    Returns:
+        List of status history dictionaries with valid_from, valid_to, and
+        is_current fields populated.
+    """
     if number_of_versions <= 0:
         return []
 
     dates = utils.generate_scd2_timeline(created_at, number_of_versions)
-    history = []
+    history: list[dict] = []
     current_status = "ACTIVE"
 
     history.append(
@@ -94,7 +138,7 @@ def generate_status_history(created_at, number_of_versions):
             }
         )
 
-        if current_status in ("BANNED", "DELETED"):
+        if current_status in TERMINATION_STATUSES:
             break
 
     for i in range(len(history)):
@@ -108,8 +152,16 @@ def generate_status_history(created_at, number_of_versions):
     return history
 
 
-def generate_locations(number_of_locations):
-    location_table = []
+def generate_locations(number_of_locations: int) -> list[dict]:
+    """Generates the shared physical location table.
+
+    Args:
+        number_of_locations: Number of distinct location records to create.
+
+    Returns:
+        List of location dictionaries with city, state, zip_code, and country.
+    """
+    location_table: list[dict] = []
     for i in range(number_of_locations):
         location_table.append(
             {
@@ -123,9 +175,96 @@ def generate_locations(number_of_locations):
     return location_table
 
 
-def generate_data():
-    users_table, user_profile_table, user_contact_table = [], [], []
-    user_status_history_table, user_location_table = [], []
+def generate_user_profile(user_index: int, user_id: str) -> dict:
+    """Builds a user profile record with demographic attributes.
+
+    Args:
+        user_index: Zero-based user index used for periodic NOT_SPECIFIED gender.
+        user_id: Formatted user identifier.
+
+    Returns:
+        Dictionary containing user profile fields.
+    """
+    gender = (
+        "NOT_SPECIFIED"
+        if user_index > 0 and user_index % config.NOT_SPECIFIED_GENDER_RATE == 0
+        else ("MALE" if random.choice([0, 1]) == 0 else "FEMALE")
+    )
+    if gender == "MALE":
+        first_name = random.choice(utils.POOL_FIRST_MALE)
+    elif gender == "FEMALE":
+        first_name = random.choice(utils.POOL_FIRST_FEMALE)
+    else:
+        first_name = random.choice(utils.POOL_FIRST_NEUTRAL)
+
+    return {
+        "user_id": user_id,
+        "first_name": first_name,
+        "last_name": random.choice(utils.POOL_LAST_NAMES),
+        "birth_date": date(
+            random.randint(1945, 2005),
+            random.randint(1, 12),
+            random.randint(1, 28),
+        ),
+        "gender": gender,
+    }
+
+
+def append_user_locations(
+    user_location_table: list[dict],
+    user_id: str,
+    user_created_at: datetime,
+    terminal_date: datetime | None,
+) -> None:
+    """Appends SCD Type 2 user-to-location association records for a user.
+
+    Truncates address changes so none occur after terminal_date if the user
+    account was banned or deleted.
+
+    Args:
+        user_location_table: List collecting user location history rows.
+        user_id: Formatted user identifier.
+        user_created_at: Account creation timestamp.
+        terminal_date: Timestamp when the account was banned or deleted, if any.
+    """
+    number_of_location_versions = random.choices([1, 2, 3], weights=LOCATION_VERSION_WEIGHTS)[0]
+    location_dates = utils.generate_scd2_timeline(user_created_at, number_of_location_versions)
+
+    if terminal_date:
+        location_dates = [d for d in location_dates if d < terminal_date]
+        if not location_dates:
+            location_dates = [user_created_at]
+
+    location_ids = random.sample(range(1, config.NUMBER_OF_LOCATIONS + 1), len(location_dates))
+
+    for j in range(len(location_dates)):
+        is_last = j == len(location_dates) - 1
+        user_location_table.append(
+            {
+                "id": len(user_location_table) + 1,
+                "user_id": user_id,
+                "location_id": str(location_ids[j]),
+                "valid_from": location_dates[j],
+                "valid_to": None if is_last else location_dates[j + 1],
+                "is_current": 1 if is_last else 0,
+            }
+        )
+
+
+def generate_users_data() -> tuple[
+    list[dict], list[dict], list[dict], list[dict], list[dict], list[dict]
+]:
+    """Generates all tables for the user domain.
+
+    Returns:
+        Tuple of (users_table, user_profile_table, user_contact_table,
+        user_location_table, location_table, user_status_history_table).
+    """
+    users_table: list[dict] = []
+    user_profile_table: list[dict] = []
+    user_contact_table: list[dict] = []
+    user_status_history_table: list[dict] = []
+    user_location_table: list[dict] = []
     location_table = generate_locations(config.NUMBER_OF_LOCATIONS)
 
     for i in range(config.NUMBER_OF_USERS):
@@ -141,76 +280,30 @@ def generate_data():
             }
         )
 
-        gender = (
-            "NOT_SPECIFIED"
-            if i > 0 and i % config.NOT_SPECIFIED_GENDER_RATE == 0
-            else ("MALE" if random.choice([0, 1]) == 0 else "FEMALE")
-        )
-        if gender == "MALE":
-            first_name = random.choice(utils.POOL_FIRST_MALE)
-            last_name = random.choice(utils.POOL_LAST_NAMES)
-        elif gender == "FEMALE":
-            first_name = random.choice(utils.POOL_FIRST_FEMALE)
-            last_name = random.choice(utils.POOL_LAST_NAMES)
-        else:
-            first_name = random.choice(utils.POOL_FIRST_NEUTRAL)
-            last_name = random.choice(utils.POOL_LAST_NAMES)
+        profile = generate_user_profile(i, user_id)
+        user_profile_table.append(profile)
 
-        user_profile_table.append(
-            {
-                "user_id": user_id,
-                "first_name": first_name,
-                "last_name": last_name,
-                "birth_date": date(
-                    random.randint(1945, 2005),
-                    random.randint(1, 12),
-                    random.randint(1, 28),
-                ),
-                "gender": gender,
-            }
+        email = (
+            f"{profile['first_name'].lower()}.{profile['last_name'].lower()}"
+            f"{random.randint(1, 999)}@gmail.com"
         )
-
-        email = f"{first_name.lower()}.{last_name.lower()}{random.randint(1, 999)}@gmail.com"
         phone = random.choice(utils.POOL_PHONES)
         user_contact_table.append({"user_id": user_id, "email": email, "phone": phone})
 
         status_history = generate_status_history(
-            user_created_at, random.choices([1, 2, 3, 4], weights=[55, 25, 12, 8])[0]
+            user_created_at,
+            random.choices([1, 2, 3, 4], weights=STATUS_VERSION_WEIGHTS)[0],
         )
 
-        terminal_date = None
+        terminal_date: datetime | None = None
         for status_record in status_history:
-            if status_record["status"] in ("DELETED", "BANNED"):
+            if status_record["status"] in TERMINATION_STATUSES:
                 terminal_date = status_record["valid_from"]
                 break
 
-        num_loc_versions = random.choices([1, 2, 3], weights=[60, 25, 15])[0]
-        loc_dates = utils.generate_scd2_timeline(user_created_at, num_loc_versions)
-
-        if terminal_date:
-            loc_dates = [d for d in loc_dates if d < terminal_date]
-            if not loc_dates:
-                loc_dates = [user_created_at]
-
-        loc_ids = random.sample(
-            range(1, config.NUMBER_OF_LOCATIONS + 1), len(loc_dates)
+        append_user_locations(
+            user_location_table, user_id, user_created_at, terminal_date
         )
-
-        for j in range(len(loc_dates)):
-            is_last = j == len(loc_dates) - 1
-            is_current = 1 if is_last else 0
-            valid_to = None if is_last else loc_dates[j + 1]
-
-            user_location_table.append(
-                {
-                    "id": len(user_location_table) + 1,
-                    "user_id": user_id,
-                    "location_id": str(loc_ids[j]),
-                    "valid_from": loc_dates[j],
-                    "valid_to": valid_to,
-                    "is_current": is_current,
-                }
-            )
 
         for status_record in status_history:
             user_status_history_table.append(

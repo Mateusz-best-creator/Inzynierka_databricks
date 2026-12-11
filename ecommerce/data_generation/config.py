@@ -1,3 +1,10 @@
+"""Global configuration constants for the synthetic e-commerce data generator.
+
+Defines output directory paths, dataset volume parameters, controlled fault
+injection rates, timeline boundaries, diurnal traffic weights, product catalog
+hierarchies, and shipping/freight calculation rules.
+"""
+
 import os
 from datetime import datetime, timedelta
 
@@ -7,7 +14,7 @@ OUTPUT_DIRECTORY = os.path.join(SCRIPT_DIR, "generated_combined_data")
 # -----------------------------------------------------------------------------
 # GLOBAL CONFIGURATION & TOGGLES
 # -----------------------------------------------------------------------------
-RANDOM_SEED = None  # Set to an integer for reproducible builds
+RANDOM_SEED: int | None = None  # Set to an integer for reproducible builds
 INJECT_ERRORS = False  # Set to True for pipeline sanitization tests
 
 NUMBER_OF_USERS = 25000
@@ -24,9 +31,9 @@ WRONG_DATE_RATE = 0.02
 
 INVALID_EMAILS = 0.03
 INVALID_PHONE_NUMBERS = 0.03
-NOT_SPECIFIED_GENDER_RATE = 1000
+NOT_SPECIFIED_GENDER_RATE = 1000  # 1-in-N ratio for unspecified gender values
 
-PRODUCT_MISSING_CAT_RATE = 0.02
+PRODUCT_MISSING_CATEGORY_RATE = 0.02
 PRODUCT_MISSING_NAME_RATE = 0.02
 INVENTORY_NEGATIVE_STOCK_RATE = 0.03
 INVENTORY_NEGATIVE_DIMENSION_RATE = 0.02
@@ -37,10 +44,10 @@ CATEGORY_ORPHAN_RATE = 0.05
 PAYMENT_NEGATIVE_VALUE_RATE = 0.02
 PAYMENT_INVALID_TYPE_RATE = 0.02
 PAYMENT_INVALID_INSTALLMENTS_RATE = 0.02
-PAYMENT_DUPLICATE_SEQ_RATE = 0.02
+PAYMENT_DUPLICATE_SEQUENCE_RATE = 0.02
 PAYMENT_STATUS_ANOMALY_RATE = 0.02
 
-DISCONTINUATION_RATE = 0.25
+DISCONTINUATION_RATE = 0.25  # Share of catalog products marked discontinued over time
 
 # -----------------------------------------------------------------------------
 # TIMELINE ANCHORS
@@ -52,6 +59,7 @@ FOUNDATION_END = NOW - timedelta(days=365 * 3)
 # -----------------------------------------------------------------------------
 # BEHAVIORAL WEIGHTS & STRUCTURES
 # -----------------------------------------------------------------------------
+# Relative traffic weights per hour of day (index 0 = 00:00, index 23 = 23:00)
 HOURLY_WEIGHTS = [
     3,
     2,
