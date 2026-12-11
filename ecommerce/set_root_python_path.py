@@ -4,7 +4,17 @@ import sys
 
 
 def get_project_root_directory(path: str) -> str:
-    """Finds the parent directory of the innermost ecommerce package folder."""
+    """Finds the parent directory of the innermost ecommerce package folder.
+
+    Args:
+        path: Databricks notebook workspace path.
+
+    Returns:
+        Parent directory path containing the innermost ecommerce folder.
+
+    Raises:
+        Exception: If the ecommerce folder is not found in path.
+    """
     folders = path.split(os.sep)
     root_directory = "ecommerce"
 

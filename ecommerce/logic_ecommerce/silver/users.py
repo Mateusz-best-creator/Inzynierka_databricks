@@ -19,7 +19,14 @@ from ecommerce.common_functions.delta_utils import create_table, optimize_vacuum
 
 
 def normalize_user_id(user_id_col: Column) -> Column:
-    """Standardizes raw user identifiers to the CUST-XXXXXXXXXX business key format."""
+    """Standardizes raw user identifiers to the CUST-XXXXXXXXXX business key format.
+
+    Args:
+        user_id_col: PySpark Column containing raw user identifiers.
+
+    Returns:
+        PySpark Column with normalized CUST-prefixed user IDs, or null for empty or invalid values.
+    """
     cleaned = upper(trim(user_id_col))
     return (
         when(
