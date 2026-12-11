@@ -6,14 +6,16 @@ from pyspark.sql.functions import (
     greatest,
     hour,
     lit,
-    max as _max,
     minute,
+    round as spark_round,
+    row_number,
     second,
     to_date,
     trim,
     unix_timestamp,
     when,
 )
+from pyspark.sql.window import Window
 
 from ecommerce.common_functions.config_utils import get_config, set_logger
 from ecommerce.common_functions.delta_utils import create_table, optimize_vacuum_table
@@ -32,34 +34,65 @@ def prepare_fact_sales_data(
     dim_product: DataFrame,
     dim_payment_type: DataFrame,
     dim_sales_context: DataFrame,
+    silver_products: DataFrame | None = None,
 ) -> DataFrame:
-    # 1. Aggregate payments to order grain and compute installment tier
-    payments_agg = (
-        silver_payments.groupBy("ORDER_ID")
-        .agg(
-            _max("PAYMENT_INSTALLMENTS").alias("payment_installments_count"),
-            countDistinct("PAYMENT_TYPE").alias("payment_methods_used_count"),
-            _max("PAYMENT_TYPE").alias("primary_payment_type"),
+    """Builds the line-item sales fact table with dimension keys and financial and fulfillment metrics.
+    Args:
+        silver_orders: Silver orders header DataFrame.
+        silver_order_items: Silver order items DataFrame defining the table grain.
+        silver_payments: Silver payments DataFrame aggregated to order level before joining.
+        silver_users: Silver users DataFrame used for geography lookup.
+        dim_date: Gold dim_date DataFrame used across four order date roles.
+        dim_time: Gold dim_time DataFrame.
+        dim_session: Gold dim_session DataFrame.
+        dim_user: Gold dim_user DataFrame.
+        dim_geography: Gold dim_geography DataFrame.
+        dim_product: Gold SCD2 dim_product DataFrame.
+        dim_payment_type: Gold dim_payment_type DataFrame.
+        dim_sales_context: Gold dim_sales_context DataFrame.
+        silver_products: Optional Silver products DataFrame used for physical weight and dimensions.
+    Returns:
+        Gold fact_sales DataFrame with surrogate foreign keys, revenue, margin, weight, volume, and SLA timings.
+    """
+
+    payment_rank_win = Window.partitionBy("ORDER_ID").orderBy(
+        col("PAYMENT_INSTALLMENTS").desc_nulls_last(),
+        col("PAYMENT_TYPE").asc_nulls_last(),
+    )
+
+    primary_payments = (
+        silver_payments.withColumn("rn", row_number().over(payment_rank_win))
+        .filter(col("rn") == 1)
+        .select(
+            col("ORDER_ID"),
+            col("PAYMENT_TYPE").alias("primary_payment_type"),
+            col("PAYMENT_INSTALLMENTS").alias("payment_installments_count"),
         )
-        .withColumn(
-            "installment_tier",
-            when(
-                coalesce(col("payment_installments_count"), lit(1)) <= 1,
-                lit("Single Payment"),
-            )
-            .when(
-                col("payment_installments_count").between(2, 3),
-                lit("2-3 Installments"),
-            )
-            .otherwise(lit("4+ Installments")),
+    )
+
+    payment_counts = silver_payments.groupBy("ORDER_ID").agg(
+        countDistinct("PAYMENT_TYPE").alias("payment_methods_used_count")
+    )
+
+    payments_agg = primary_payments.join(
+        payment_counts, on="ORDER_ID", how="left"
+    ).withColumn(
+        "installment_tier",
+        when(
+            coalesce(col("payment_installments_count"), lit(1)) <= 1,
+            lit("Single Payment"),
         )
+        .when(
+            col("payment_installments_count").between(2, 3),
+            lit("2-3 Installments"),
+        )
+        .otherwise(lit("4+ Installments")),
     )
 
     has_processing_ts = "PROCESSING_TIMESTAMP" in silver_orders.columns
     has_user_zip = "ZIP_CODE" in silver_users.columns
     has_geo_zip = "ZIP_CODE" in dim_geography.columns
 
-    # 2. Join base order data and explicitly select columns to avoid ambiguity
     base_select_cols = [
         col("soi.ORDER_ID"),
         col("soi.ITEM_SEQUENCE"),
@@ -106,15 +139,24 @@ def prepare_fact_sales_data(
         .select(*base_select_cols)
     )
 
-    # 3. Calculate item-level measures and dates
     sales_measures = (
-        sales_base.withColumn("gross_item_amount", col("QUANTITY") * col("UNIT_PRICE"))
+        sales_base.withColumn(
+            "gross_item_amount", spark_round(col("QUANTITY") * col("UNIT_PRICE"), 2)
+        )
         .withColumn(
             "net_item_amount",
-            col("gross_item_amount") - coalesce(col("DISCOUNT"), lit(0.0)),
+            spark_round(
+                col("gross_item_amount") - coalesce(col("DISCOUNT"), lit(0.0)), 2
+            ),
         )
         .withColumn(
             "shipping_method_clean", coalesce(col("SHIPPING_METHOD"), lit("Standard"))
+        )
+        .withColumn(
+            "discount_status",
+            when(coalesce(col("DISCOUNT"), lit(0.0)) > 0, lit("Discounted")).otherwise(
+                lit("Full Price")
+            ),
         )
         .withColumn("order_date", to_date("CREATED_AT_TIMESTAMP"))
         .withColumn("paid_date", to_date("PAID_TIMESTAMP"))
@@ -125,7 +167,6 @@ def prepare_fact_sales_data(
         .withColumn("order_second", second("CREATED_AT_TIMESTAMP"))
     )
 
-    # Prepare dimension join conditions to prevent row multiplication
     if has_user_zip and has_geo_zip:
         geo_dedup = dim_geography.dropDuplicates(
             ["CITY", "STATE", "COUNTRY", "ZIP_CODE"]
@@ -158,9 +199,17 @@ def prepare_fact_sales_data(
         dpt_dedup = dim_payment_type.dropDuplicates(["PAYMENT_TYPE_NAME"])
         dpt_join_cond = col("sm.primary_payment_type") == col("dpt.PAYMENT_TYPE_NAME")
 
-    dsc_dedup = dim_sales_context.dropDuplicates(["SHIPPING_METHOD"])
+    if "DISCOUNT_STATUS" in dim_sales_context.columns:
+        dsc_dedup = dim_sales_context.dropDuplicates(
+            ["SHIPPING_METHOD", "DISCOUNT_STATUS"]
+        )
+        dsc_join_cond = (
+            col("sm.shipping_method_clean") == col("dsc.SHIPPING_METHOD")
+        ) & (col("sm.discount_status") == col("dsc.DISCOUNT_STATUS"))
+    else:
+        dsc_dedup = dim_sales_context.dropDuplicates(["SHIPPING_METHOD"])
+        dsc_join_cond = col("sm.shipping_method_clean") == col("dsc.SHIPPING_METHOD")
 
-    # 4. Join with Dimensions to get Surrogate Keys
     fact_df = (
         sales_measures.alias("sm")
         .join(
@@ -212,7 +261,7 @@ def prepare_fact_sales_data(
         )
         .join(
             dsc_dedup.alias("dsc"),
-            col("sm.shipping_method_clean") == col("dsc.SHIPPING_METHOD"),
+            dsc_join_cond,
             "left",
         )
         .join(
@@ -227,7 +276,38 @@ def prepare_fact_sales_data(
         )
     )
 
-    # 5. Finalize financial, physical, and fulfillment calculations
+    if silver_products is not None:
+        sp_dedup = silver_products.select(
+            col("PRODUCT_ID"),
+            col("VALID_FROM"),
+            col("WEIGHT_G"),
+            col("LENGTH_CM"),
+            col("WIDTH_CM"),
+            col("HEIGHT_CM"),
+        ).dropDuplicates(["PRODUCT_ID", "VALID_FROM"])
+
+        fact_df = fact_df.join(
+            sp_dedup.alias("sp"),
+            (col("dp.PRODUCT_ID") == col("sp.PRODUCT_ID"))
+            & (col("dp.VALID_FROM") == col("sp.VALID_FROM")),
+            "left",
+        )
+        weight_col = col("sp.WEIGHT_G")
+        length_col = col("sp.LENGTH_CM")
+        width_col = col("sp.WIDTH_CM")
+        height_col = col("sp.HEIGHT_CM")
+        has_weight = True
+        has_dims = True
+    else:
+        has_weight = "WEIGHT_G" in dim_product.columns
+        has_dims = {"LENGTH_CM", "WIDTH_CM", "HEIGHT_CM"}.issubset(
+            set(dim_product.columns)
+        )
+        weight_col = col("dp.WEIGHT_G") if has_weight else lit(0.0)
+        length_col = col("dp.LENGTH_CM") if has_dims else lit(0.0)
+        width_col = col("dp.WIDTH_CM") if has_dims else lit(0.0)
+        height_col = col("dp.HEIGHT_CM") if has_dims else lit(0.0)
+
     unit_cost_price = coalesce(
         col("dp.COST_PRICE"),
         col("dp.BASE_PRICE") * lit(0.7),
@@ -273,19 +353,16 @@ def prepare_fact_sales_data(
         - unix_timestamp("sm.CREATED_AT_TIMESTAMP")
     ) / 86400
 
-    has_weight = "WEIGHT_G" in dim_product.columns
-    has_dims = {"LENGTH_CM", "WIDTH_CM", "HEIGHT_CM"}.issubset(set(dim_product.columns))
-
     total_weight_expr = (
-        (coalesce(col("dp.WEIGHT_G"), lit(0.0)) * col("sm.QUANTITY")).cast("integer")
+        (coalesce(weight_col, lit(0.0)) * col("sm.QUANTITY")).cast("integer")
         if has_weight
         else lit(0)
     )
     total_volume_expr = (
         (
-            coalesce(col("dp.LENGTH_CM"), lit(0.0))
-            * coalesce(col("dp.WIDTH_CM"), lit(0.0))
-            * coalesce(col("dp.HEIGHT_CM"), lit(0.0))
+            coalesce(length_col, lit(0.0))
+            * coalesce(width_col, lit(0.0))
+            * coalesce(height_col, lit(0.0))
             * col("sm.QUANTITY")
         ).cast("integer")
         if has_dims
@@ -323,14 +400,14 @@ def prepare_fact_sales_data(
         col("sm.ITEM_SEQUENCE"),
         col("sm.QUANTITY"),
         col("sm.UNIT_PRICE"),
-        unit_cost_price.alias("UNIT_COST_PRICE"),
+        spark_round(unit_cost_price, 2).alias("UNIT_COST_PRICE"),
         coalesce(col("sm.DISCOUNT"), lit(0.0)).alias("DISCOUNT_AMOUNT"),
         col("sm.gross_item_amount").alias("GROSS_ITEM_AMOUNT"),
         col("sm.net_item_amount").alias("NET_ITEM_AMOUNT"),
         col("sm.FREIGHT_VALUE"),
-        (col("sm.net_item_amount") + coalesce(col("sm.FREIGHT_VALUE"), lit(0.0))).alias(
-            "TOTAL_LINE_AMOUNT"
-        ),
+        spark_round(
+            col("sm.net_item_amount") + coalesce(col("sm.FREIGHT_VALUE"), lit(0.0)), 2
+        ).alias("TOTAL_LINE_AMOUNT"),
         col("net_profit_margin").cast("decimal(10,2)").alias("NET_PROFIT_MARGIN"),
         total_weight_expr.alias("TOTAL_ITEM_WEIGHT_G"),
         total_volume_expr.alias("TOTAL_ITEM_VOLUME_CM3"),
@@ -347,6 +424,13 @@ def prepare_fact_sales_data(
 
 
 def entry_point_fact_sales(spark: SparkSession, env: str, log_level: int) -> None:
+    """Runs the gold fact_sales ETL pipeline and writes the partitioned Delta table.
+    Args:
+        spark: Active SparkSession instance.
+        env: Target deployment environment (for example dev or prod).
+        log_level: Logging threshold level.
+    """
+
     logger = set_logger(log_level=log_level)
     logger.info("Running entry_point for gold fact_sales table.")
 
@@ -367,6 +451,9 @@ def entry_point_fact_sales(spark: SparkSession, env: str, log_level: int) -> Non
     )
     silver_users_df = spark.read.table(
         f"databricks_{env}_domain.ecommerce_silver.users"
+    )
+    silver_products_df = spark.read.table(
+        f"databricks_{env}_domain.ecommerce_silver.products"
     )
 
     dim_date_df = spark.read.table(f"databricks_{env}_domain.ecommerce_gold.dim_date")
@@ -401,6 +488,7 @@ def entry_point_fact_sales(spark: SparkSession, env: str, log_level: int) -> Non
         dim_product=dim_product_df,
         dim_payment_type=dim_payment_type_df,
         dim_sales_context=dim_sales_context_df,
+        silver_products=silver_products_df,
     )
 
     create_table(

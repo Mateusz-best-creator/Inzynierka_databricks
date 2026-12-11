@@ -6,13 +6,34 @@ from ecommerce.common_functions.config_utils import get_config, set_logger
 from ecommerce.common_functions.delta_utils import create_table, optimize_vacuum_table
 
 
-def prepare_dim_sales_context_data(silver_orders: DataFrame) -> DataFrame:
-    # Check if optional columns exist to prevent crashes during dataframe evaluation
-    has_discount = "DISCOUNT_AMOUNT" in silver_orders.columns
-    has_actual_delivery = "ACTUAL_DELIVERY_DATE" in silver_orders.columns
-    has_estimated_delivery = "ESTIMATED_DELIVERY_DATE" in silver_orders.columns
+def prepare_dim_sales_context_data(
+    silver_orders: DataFrame, silver_order_items: DataFrame | None = None
+) -> DataFrame:
+    """Builds a junk dimension of unique shipping, discount, and delivery SLA combinations.
+    Args:
+        silver_orders: Silver orders DataFrame.
+        silver_order_items: Silver order_items Dataframe.
+    Returns:
+        Gold dim_sales_context DataFrame with distinct context combinations and SALES_CONTEXT_KEY.
+    """
+    base_df = silver_orders
+    if (
+        silver_order_items is not None
+        and "DISCOUNT_AMOUNT" not in silver_orders.columns
+    ):
+        base_df = silver_orders.alias("so").join(
+            silver_order_items.select(
+                col("ORDER_ID"),
+                col("DISCOUNT").alias("DISCOUNT_AMOUNT"),
+            ).alias("soi"),
+            on="ORDER_ID",
+            how="left",
+        )
 
-    # Define discount status logic
+    has_discount = "DISCOUNT_AMOUNT" in base_df.columns
+    has_actual_delivery = "ACTUAL_DELIVERY_DATE" in base_df.columns
+    has_estimated_delivery = "ESTIMATED_DELIVERY_DATE" in base_df.columns
+
     if has_discount:
         discount_logic = when(
             coalesce(col("DISCOUNT_AMOUNT"), lit(0)) > 0, lit("Discounted")
@@ -20,7 +41,6 @@ def prepare_dim_sales_context_data(silver_orders: DataFrame) -> DataFrame:
     else:
         discount_logic = lit("Full Price")
 
-    # Define delivery SLA status logic
     if has_actual_delivery and has_estimated_delivery:
         sla_logic = (
             when(
@@ -37,9 +57,8 @@ def prepare_dim_sales_context_data(silver_orders: DataFrame) -> DataFrame:
     else:
         sla_logic = lit("On-Time Delivery")
 
-    # Extract unique context combinations
     context_df = (
-        silver_orders.withColumn(
+        base_df.withColumn(
             "shipping_method_clean", coalesce(col("SHIPPING_METHOD"), lit("Standard"))
         )
         .withColumn("discount_status", discount_logic)
@@ -67,6 +86,13 @@ def prepare_dim_sales_context_data(silver_orders: DataFrame) -> DataFrame:
 def entry_point_dim_sales_context(
     spark: SparkSession, env: str, log_level: int
 ) -> None:
+    """Runs the gold dim_sales_context ETL pipeline and writes the target Delta table.
+    Args:
+        spark: Active SparkSession instance.
+        env: Target deployment environment (for example dev or prod).
+        log_level: Logging threshold level.
+    """
+
     logger = set_logger(log_level=log_level)
     logger.info("Running entry_point for gold dim_sales_context table.")
 
@@ -81,9 +107,13 @@ def entry_point_dim_sales_context(
     silver_orders_df = spark.read.table(
         f"databricks_{env}_domain.ecommerce_silver.orders"
     )
+    silver_order_items_df = spark.read.table(
+        f"databricks_{env}_domain.ecommerce_silver.order_items"
+    )
 
     dim_sales_context_df = prepare_dim_sales_context_data(
-        silver_orders=silver_orders_df
+        silver_orders=silver_orders_df,
+        silver_order_items=silver_order_items_df,
     )
 
     create_table(

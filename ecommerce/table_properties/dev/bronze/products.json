@@ -6,7 +6,7 @@
     ],
     "product_catalog": {
         "storage_type": "azure_storage_account",
-        "storage_account_name": "ecommerce4kllac",
+        "storage_account_name": "ecommerce2026mt",
         "container_name": "rawdatastorage",
         "file_format": "json",
         "container_folder_path": "products",
@@ -68,7 +68,7 @@
     },
     "product_inventory": {
         "storage_type": "azure_storage_account",
-        "storage_account_name": "ecommerce4kllac",
+        "storage_account_name": "ecommerce2026mt",
         "container_name": "rawdatastorage",
         "file_format": "json",
         "container_folder_path": "products",
@@ -130,7 +130,7 @@
     },
     "product_pricing_history": {
         "storage_type": "azure_storage_account",
-        "storage_account_name": "ecommerce4kllac",
+        "storage_account_name": "ecommerce2026mt",
         "container_name": "rawdatastorage",
         "file_format": "json",
         "container_folder_path": "products",

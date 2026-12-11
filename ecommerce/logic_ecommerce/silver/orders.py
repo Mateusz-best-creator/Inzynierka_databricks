@@ -5,9 +5,12 @@ from pyspark.sql.functions import (
     col,
     concat,
     lit,
+    lpad,
     max as spark_max,
     monotonically_increasing_id,
     month,
+    regexp_replace,
+    round as spark_round,
     row_number,
     sum,
     trim,
@@ -25,6 +28,14 @@ from ecommerce.common_functions.delta_utils import create_table, optimize_vacuum
 def add_date_columns(
     df: DataFrame, timestamp_column_name: str = "CREATED_AT_TIMESTAMP"
 ) -> DataFrame:
+    """Extracts YEAR, zero-padded MONTH, and QUARTER columns from a timestamp column.
+    Args:
+        df: Input DataFrame containing the source timestamp column.
+        timestamp_column_name: Name of the timestamp column used to derive date parts.
+    Returns:
+        DataFrame extended with YEAR, MONTH, and QUARTER columns.
+    """
+
     timestamp_column = month(col(timestamp_column_name))
 
     df_year_month = df.withColumn(
@@ -55,8 +66,18 @@ def prepare_orders_data(
     order_item_pricing: DataFrame,
     silver_users: DataFrame,
 ) -> DataFrame:
-    """Prepare and pivot orders data matching the silver relational logic."""
-    # Sanitize negative prices, discounts, and quantities when calculating order totals
+    """Consolidates order tables, heals status and creation timestamps, and resolves user keys.
+    Args:
+        orders: Raw bronze orders header DataFrame.
+        order_details: Raw bronze order details DataFrame with shipping info.
+        order_status_history: Raw bronze order status transition history DataFrame.
+        order_items: Raw bronze order items DataFrame.
+        order_item_pricing: Raw bronze order item pricing DataFrame.
+        silver_users: Silver SCD2 users DataFrame used for point-in-time key lookup.
+    Returns:
+        Silver orders DataFrame with healed milestone timestamps, totals, and surrogate keys.
+    """
+
     item_totals = (
         order_items.alias("oi")
         .filter(col("oi.ORDER_ID").isNotNull())
@@ -78,7 +99,6 @@ def prepare_orders_data(
         )
     )
 
-    # Heal inverted status timestamps by aligning lifecycle stage rank with chronological order
     status_dedup = (
         order_status_history.filter(
             col("ORDER_ID").isNotNull()
@@ -140,7 +160,6 @@ def prepare_orders_data(
         )
     )
 
-    # Join orders with status history first to repair corrupted CREATED_AT dates
     orders_with_status = (
         orders.filter(col("ORDER_ID").isNotNull())
         .alias("o")
@@ -149,7 +168,7 @@ def prepare_orders_data(
             upper(trim(col("o.ORDER_ID"))) == upper(trim(col("osh.ORDER_ID"))),
             how="left",
         )
-        .drop(col("osh.ORDER_ID"))  # Drop to prevent ambiguity downstream
+        .drop(col("osh.ORDER_ID"))
         .withColumn(
             "effective_created_at",
             when(
@@ -165,6 +184,11 @@ def prepare_orders_data(
         )
     )
 
+    order_user_id_norm = when(
+        trim(col("os.USER_ID")).rlike(r"^\d+(\.0)?$"),
+        lpad(regexp_replace(trim(col("os.USER_ID")), r"\.0$", ""), 10, "0"),
+    ).otherwise(upper(trim(col("os.USER_ID"))))
+
     joined_orders = (
         orders_with_status.alias("os")
         .join(
@@ -179,7 +203,7 @@ def prepare_orders_data(
         )
         .join(
             silver_users.alias("u"),
-            (upper(trim(col("os.USER_ID"))) == upper(trim(col("u.USER_ID"))))
+            (order_user_id_norm == upper(trim(col("u.USER_ID"))))
             & (col("os.effective_created_at") >= col("u.VALID_FROM"))
             & (
                 (col("os.effective_created_at") < col("u.VALID_TO"))
@@ -194,9 +218,9 @@ def prepare_orders_data(
     orders_selected = joined_orders.select(
         monotonically_increasing_id().alias("ORDER_SURROGATE_KEY"),
         col("os.ORDER_ID").alias("ORDER_ID"),
-        (coalesce(col("it.ITEMS_TOTAL"), lit(0.00)) + clean_shipping_cost).alias(
-            "TOTAL_AMOUNT"
-        ),
+        spark_round(
+            coalesce(col("it.ITEMS_TOTAL"), lit(0.00)) + clean_shipping_cost, 2
+        ).alias("TOTAL_AMOUNT"),
         clean_shipping_cost.alias("FREIGHT_VALUE"),
         col("od.SHIPPING_METHOD").alias("SHIPPING_METHOD"),
         col("os.effective_created_at").alias("CREATED_AT_TIMESTAMP"),
@@ -213,7 +237,12 @@ def prepare_orders_data(
 
 
 def entry_point_orders(spark: SparkSession, env: str, log_level: int) -> None:
-    """Entry point for silver orders table ETL."""
+    """Runs the silver orders ETL pipeline and writes the target Delta table.
+    Args:
+        spark: Active SparkSession instance.
+        env: Target deployment environment (for example dev or prod).
+        log_level: Logging threshold level.
+    """
     logger = set_logger(log_level)
     logger.info("Running entry_point for silver orders table.")
 

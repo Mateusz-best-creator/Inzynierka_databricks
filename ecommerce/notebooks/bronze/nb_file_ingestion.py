@@ -4,16 +4,15 @@
 
 # COMMAND ----------
 
-# MAGIC %run ../../set_root_python_path
-
-# COMMAND ----------
-
 # MAGIC %pip install azure-storage-blob==12.31.0 pandas==3.0.6 openpyxl==3.1.5
-
 
 # COMMAND ----------
 
 dbutils.library.restartPython()
+
+# COMMAND ----------
+
+# MAGIC %run ../../set_root_python_path
 
 # COMMAND ----------
 
@@ -32,7 +31,7 @@ config_filename = dbutils.widgets.get("config_filename")
 
 # COMMAND ----------
 
-storage_account = "ecommerce4kllac"
+storage_account = "ecommerce2026mt"
 access_key = dbutils.secrets.get(scope="secret-keys", key="storageaccountaccesskey")
 
 spark.conf.set(
