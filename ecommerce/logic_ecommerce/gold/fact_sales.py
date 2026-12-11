@@ -2,14 +2,17 @@ from pyspark.sql import DataFrame, SparkSession
 from pyspark.sql.functions import (
     coalesce,
     col,
+    count,
     countDistinct,
     greatest,
     hour,
+    lag,
     lit,
     minute,
     round as spark_round,
     row_number,
     second,
+    sum as spark_sum,
     to_date,
     trim,
     unix_timestamp,
@@ -38,10 +41,10 @@ def prepare_fact_sales_data(
 ) -> DataFrame:
     """Builds the line-item sales fact table with dimension keys and financial and fulfillment metrics.
     Args:
-        silver_orders: Silver orders header DataFrame.
+        silver_orders: Silver orders header DataFrame with natural USER_ID foreign key.
         silver_order_items: Silver order items DataFrame defining the table grain.
         silver_payments: Silver payments DataFrame aggregated to order level before joining.
-        silver_users: Silver users DataFrame used for geography lookup.
+        silver_users: Silver SCD2 users DataFrame used for point-in-time user and geography lookup.
         dim_date: Gold dim_date DataFrame used across four order date roles.
         dim_time: Gold dim_time DataFrame.
         dim_session: Gold dim_session DataFrame.
@@ -52,7 +55,8 @@ def prepare_fact_sales_data(
         dim_sales_context: Gold dim_sales_context DataFrame.
         silver_products: Optional Silver products DataFrame used for physical weight and dimensions.
     Returns:
-        Gold fact_sales DataFrame with surrogate foreign keys, revenue, margin, weight, volume, and SLA timings.
+        Gold fact_sales DataFrame with surrogate foreign keys, additive line-level revenue,
+        proportionally allocated freight, margin, weight, volume, and SLA timings.
     """
 
     payment_rank_win = Window.partitionBy("ORDER_ID").orderBy(
@@ -112,7 +116,7 @@ def prepare_fact_sales_data(
         col("so.SHIPPED_TIMESTAMP"),
         col("so.DELIVERED_TIMESTAMP"),
         col("so.SESSION_ID"),
-        col("so.USER_SURROGATE_KEY"),
+        col("su.USER_SURROGATE_KEY"),
         col("su.CITY"),
         col("su.STATE"),
         col("su.COUNTRY"),
@@ -133,10 +137,24 @@ def prepare_fact_sales_data(
         .join(payments_agg.alias("pa"), on="ORDER_ID", how="left")
         .join(
             silver_users.alias("su"),
-            col("so.USER_SURROGATE_KEY") == col("su.USER_SURROGATE_KEY"),
+            (col("so.USER_ID") == col("su.USER_ID"))
+            & (col("so.CREATED_AT_TIMESTAMP") >= col("su.VALID_FROM"))
+            & (
+                (col("so.CREATED_AT_TIMESTAMP") < col("su.VALID_TO"))
+                | col("su.VALID_TO").isNull()
+            ),
             "left",
         )
         .select(*base_select_cols)
+    )
+
+    order_part_win = Window.partitionBy("ORDER_ID")
+    order_seq_win = Window.partitionBy("ORDER_ID").orderBy(
+        col("ITEM_SEQUENCE").asc_nulls_last(),
+        col("PRODUCT_ID").asc_nulls_last(),
+    )
+    order_cum_win = order_seq_win.rowsBetween(
+        Window.unboundedPreceding, Window.currentRow
     )
 
     sales_measures = (
@@ -144,9 +162,62 @@ def prepare_fact_sales_data(
             "gross_item_amount", spark_round(col("QUANTITY") * col("UNIT_PRICE"), 2)
         )
         .withColumn(
+            "line_discount_amount",
+            spark_round(col("QUANTITY") * coalesce(col("DISCOUNT"), lit(0.0)), 2),
+        )
+        .withColumn(
             "net_item_amount",
-            spark_round(
-                col("gross_item_amount") - coalesce(col("DISCOUNT"), lit(0.0)), 2
+            spark_round(col("gross_item_amount") - col("line_discount_amount"), 2),
+        )
+        .withColumn(
+            "order_net_total",
+            spark_sum(greatest(col("net_item_amount"), lit(0.0))).over(order_part_win),
+        )
+        .withColumn("order_item_count", count(lit(1)).over(order_part_win))
+        .withColumn("order_item_rn", row_number().over(order_seq_win))
+        .withColumn(
+            "freight_weight",
+            when(
+                col("order_net_total") > 0,
+                greatest(col("net_item_amount"), lit(0.0)),
+            ).otherwise(lit(1.0)),
+        )
+        .withColumn(
+            "freight_weight_total",
+            when(col("order_net_total") > 0, col("order_net_total")).otherwise(
+                col("order_item_count").cast("double")
+            ),
+        )
+        .withColumn(
+            "cum_freight_weight",
+            spark_sum(col("freight_weight")).over(order_cum_win),
+        )
+        .withColumn(
+            "cum_freight_allocated",
+            when(col("FREIGHT_VALUE").isNull(), lit(None).cast("double"))
+            .when(
+                col("order_item_rn") == col("order_item_count"),
+                spark_round(col("FREIGHT_VALUE"), 2),
+            )
+            .otherwise(
+                spark_round(
+                    col("FREIGHT_VALUE")
+                    * col("cum_freight_weight")
+                    / col("freight_weight_total"),
+                    2,
+                )
+            ),
+        )
+        .withColumn(
+            "allocated_freight_value",
+            when(col("FREIGHT_VALUE").isNull(), lit(None).cast("double")).otherwise(
+                spark_round(
+                    col("cum_freight_allocated")
+                    - coalesce(
+                        lag("cum_freight_allocated", 1).over(order_seq_win), lit(0.0)
+                    ),
+                    2,
+                )
             ),
         )
         .withColumn(
@@ -154,7 +225,7 @@ def prepare_fact_sales_data(
         )
         .withColumn(
             "discount_status",
-            when(coalesce(col("DISCOUNT"), lit(0.0)) > 0, lit("Discounted")).otherwise(
+            when(col("line_discount_amount") > 0, lit("Discounted")).otherwise(
                 lit("Full Price")
             ),
         )
@@ -401,12 +472,14 @@ def prepare_fact_sales_data(
         col("sm.QUANTITY"),
         col("sm.UNIT_PRICE"),
         spark_round(unit_cost_price, 2).alias("UNIT_COST_PRICE"),
-        coalesce(col("sm.DISCOUNT"), lit(0.0)).alias("DISCOUNT_AMOUNT"),
+        col("sm.line_discount_amount").alias("DISCOUNT_AMOUNT"),
         col("sm.gross_item_amount").alias("GROSS_ITEM_AMOUNT"),
         col("sm.net_item_amount").alias("NET_ITEM_AMOUNT"),
-        col("sm.FREIGHT_VALUE"),
+        col("sm.allocated_freight_value").alias("FREIGHT_VALUE"),
         spark_round(
-            col("sm.net_item_amount") + coalesce(col("sm.FREIGHT_VALUE"), lit(0.0)), 2
+            col("sm.net_item_amount")
+            + coalesce(col("sm.allocated_freight_value"), lit(0.0)),
+            2,
         ).alias("TOTAL_LINE_AMOUNT"),
         col("net_profit_margin").cast("decimal(10,2)").alias("NET_PROFIT_MARGIN"),
         total_weight_expr.alias("TOTAL_ITEM_WEIGHT_G"),

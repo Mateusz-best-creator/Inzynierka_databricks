@@ -3,13 +3,9 @@ from pyspark.sql.functions import (
     abs as spark_abs,
     coalesce,
     col,
-    concat,
     lit,
-    lpad,
     max as spark_max,
     monotonically_increasing_id,
-    month,
-    regexp_replace,
     round as spark_round,
     row_number,
     sum,
@@ -18,44 +14,12 @@ from pyspark.sql.functions import (
     when,
     year,
 )
-from pyspark.sql.types import DecimalType, IntegerType
+from pyspark.sql.types import DecimalType
 from pyspark.sql.window import Window
 
 from ecommerce.common_functions.config_utils import get_config, set_logger
 from ecommerce.common_functions.delta_utils import create_table, optimize_vacuum_table
-
-
-def add_date_columns(
-    df: DataFrame, timestamp_column_name: str = "CREATED_AT_TIMESTAMP"
-) -> DataFrame:
-    """Extracts YEAR, zero-padded MONTH, and QUARTER columns from a timestamp column.
-    Args:
-        df: Input DataFrame containing the source timestamp column.
-        timestamp_column_name: Name of the timestamp column used to derive date parts.
-    Returns:
-        DataFrame extended with YEAR, MONTH, and QUARTER columns.
-    """
-
-    timestamp_column = month(col(timestamp_column_name))
-
-    df_year_month = df.withColumn(
-        "YEAR", year(col(timestamp_column_name)).cast(IntegerType())
-    ).withColumn(
-        "MONTH",
-        when(timestamp_column < 10, concat(lit("0"), timestamp_column)).otherwise(
-            timestamp_column.cast("string")
-        ),
-    )
-
-    quarter = (
-        when(col("MONTH").isin(["01", "02", "03"]), "Q1")
-        .when(col("MONTH").isin(["04", "05", "06"]), "Q2")
-        .when(col("MONTH").isin(["07", "08", "09"]), "Q3")
-        .when(col("MONTH").isin(["10", "11", "12"]), "Q4")
-        .otherwise("INCORRECT_DATE")
-    )
-
-    return df_year_month.withColumn("QUARTER", quarter)
+from ecommerce.logic_ecommerce.silver.users import normalize_user_id
 
 
 def prepare_orders_data(
@@ -64,18 +28,17 @@ def prepare_orders_data(
     order_status_history: DataFrame,
     order_items: DataFrame,
     order_item_pricing: DataFrame,
-    silver_users: DataFrame,
 ) -> DataFrame:
-    """Consolidates order tables, heals status and creation timestamps, and resolves user keys.
+    """Consolidates order tables, heals status and creation timestamps, and standardizes keys.
     Args:
         orders: Raw bronze orders header DataFrame.
         order_details: Raw bronze order details DataFrame with shipping info.
         order_status_history: Raw bronze order status transition history DataFrame.
         order_items: Raw bronze order items DataFrame.
         order_item_pricing: Raw bronze order item pricing DataFrame.
-        silver_users: Silver SCD2 users DataFrame used for point-in-time key lookup.
     Returns:
-        Silver orders DataFrame with healed milestone timestamps, totals, and surrogate keys.
+        Silver orders DataFrame with healed milestone timestamps, totals, natural foreign keys
+        (SESSION_ID and CUST-prefixed USER_ID), and ORDER_SURROGATE_KEY.
     """
 
     item_totals = (
@@ -184,11 +147,6 @@ def prepare_orders_data(
         )
     )
 
-    order_user_id_norm = when(
-        trim(col("os.USER_ID")).rlike(r"^\d+(\.0)?$"),
-        lpad(regexp_replace(trim(col("os.USER_ID")), r"\.0$", ""), 10, "0"),
-    ).otherwise(upper(trim(col("os.USER_ID"))))
-
     joined_orders = (
         orders_with_status.alias("os")
         .join(
@@ -199,16 +157,6 @@ def prepare_orders_data(
         .join(
             item_totals.alias("it"),
             upper(trim(col("os.ORDER_ID"))) == upper(trim(col("it.ORDER_ID"))),
-            how="left",
-        )
-        .join(
-            silver_users.alias("u"),
-            (order_user_id_norm == upper(trim(col("u.USER_ID"))))
-            & (col("os.effective_created_at") >= col("u.VALID_FROM"))
-            & (
-                (col("os.effective_created_at") < col("u.VALID_TO"))
-                | col("u.VALID_TO").isNull()
-            ),
             how="left",
         )
     )
@@ -230,7 +178,7 @@ def prepare_orders_data(
         col("os.SHIPPED_TIMESTAMP"),
         col("os.DELIVERED_TIMESTAMP"),
         col("os.SESSION_ID").alias("SESSION_ID"),
-        col("u.USER_SURROGATE_KEY").alias("USER_SURROGATE_KEY"),
+        normalize_user_id(col("os.USER_ID")).alias("USER_ID"),
     )
 
     return orders_selected
@@ -263,7 +211,6 @@ def entry_point_orders(spark: SparkSession, env: str, log_level: int) -> None:
     order_item_pricing = spark.read.table(
         f"databricks_{env}_domain.ecommerce_bronze.order_item_pricing"
     )
-    silver_users = spark.read.table(f"databricks_{env}_domain.ecommerce_silver.users")
 
     order_silver = prepare_orders_data(
         orders=orders,
@@ -271,13 +218,10 @@ def entry_point_orders(spark: SparkSession, env: str, log_level: int) -> None:
         order_status_history=order_status_history,
         order_items=order_items,
         order_item_pricing=order_item_pricing,
-        silver_users=silver_users,
     )
 
-    orders_with_date_columns = add_date_columns(order_silver)
-
     create_table(
-        source_data=orders_with_date_columns,
+        source_data=order_silver,
         table_name_uc=table_name_uc,
         partition_key=partition_key,
     )

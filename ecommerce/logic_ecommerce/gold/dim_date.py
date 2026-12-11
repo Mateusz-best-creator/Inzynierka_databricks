@@ -5,7 +5,6 @@ from pyspark.sql.functions import (
     date_format,
     dayofmonth,
     dayofweek,
-    expr,
     lit,
     month,
     quarter,
@@ -43,7 +42,6 @@ def prepare_dim_date_data(
     return dates_df.select(
         row_number().over(surrogate_window).alias("DATE_KEY"),
         col("full_date").alias("FULL_DATE"),
-        dayofmonth(col("full_date")).alias("DAY"),
         month(col("full_date")).alias("MONTH"),
         concat(lit("Q"), quarter(col("full_date"))).alias("QUARTER"),
         year(col("full_date")).alias("YEAR"),

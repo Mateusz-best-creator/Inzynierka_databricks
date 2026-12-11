@@ -16,7 +16,7 @@ resources:
         log_level: "${{job.parameters.log_level}}"
 
       cluster_id: &cluster_id
-        existing_cluster_id: 1112-130901-dv0t6xm0
+        existing_cluster_id: 1201-191144-4jybpy9u
 
       parameters:
         - name: run_id
@@ -102,7 +102,7 @@ resources:
               config_filename: behavioral_data.json
             source: WORKSPACE
 
-        #SILVER LAYER
+        #SILVER LAYER (all 8 tables independent of each other; natural keys used as FKs)
         - task_key: pl_categories_silver
           <<: [*base_retry_parameters, *cluster_id]
           depends_on:
@@ -117,7 +117,6 @@ resources:
           <<: [*base_retry_parameters, *cluster_id]
           depends_on:
             - task_key: pl_file_ingestion_products
-            - task_key: pl_categories_silver
           notebook_task:
             notebook_path: ${var.databricks_repo_path}/Inzynierka_databricks/ecommerce/notebooks/silver/nb_products
             base_parameters:
@@ -138,7 +137,6 @@ resources:
           <<: [*base_retry_parameters, *cluster_id]
           depends_on:
             - task_key: pl_file_ingestion_orders
-            - task_key: pl_users_silver
           notebook_task:
             notebook_path: ${var.databricks_repo_path}/Inzynierka_databricks/ecommerce/notebooks/silver/nb_orders
             base_parameters:
@@ -149,7 +147,6 @@ resources:
           <<: [*base_retry_parameters, *cluster_id]
           depends_on:
             - task_key: pl_file_ingestion_orders
-            - task_key: pl_orders_silver
           notebook_task:
             notebook_path: ${var.databricks_repo_path}/Inzynierka_databricks/ecommerce/notebooks/silver/nb_order_items
             base_parameters:
@@ -160,7 +157,6 @@ resources:
           <<: [*base_retry_parameters, *cluster_id]
           depends_on:
             - task_key: pl_file_ingestion_payments
-            - task_key: pl_orders_silver
           notebook_task:
             notebook_path: ${var.databricks_repo_path}/Inzynierka_databricks/ecommerce/notebooks/silver/nb_payments
             base_parameters:
@@ -171,7 +167,6 @@ resources:
           <<: [*base_retry_parameters, *cluster_id]
           depends_on:
             - task_key: pl_file_ingestion_behavioral
-            - task_key: pl_users_silver
           notebook_task:
             notebook_path: ${var.databricks_repo_path}/Inzynierka_databricks/ecommerce/notebooks/silver/nb_sessions
             base_parameters:
@@ -230,6 +225,7 @@ resources:
           <<: [*base_retry_parameters, *cluster_id]
           depends_on:
             - task_key: pl_products_silver
+            - task_key: pl_categories_silver
           notebook_task:
             notebook_path: ${var.databricks_repo_path}/Inzynierka_databricks/ecommerce/notebooks/gold/nb_dim_product
             base_parameters:
@@ -248,7 +244,7 @@ resources:
             source: WORKSPACE
 
         - task_key: pl_dim_event_type
-          <<: *base_retry_parameters
+          <<: [*base_retry_parameters, *cluster_id]
           depends_on:
             - task_key: pl_event_clickstream_silver
           notebook_task:
@@ -271,6 +267,7 @@ resources:
           <<: [*base_retry_parameters, *cluster_id]
           depends_on:
             - task_key: pl_orders_silver
+            - task_key: pl_order_items_silver
           notebook_task:
             notebook_path: ${var.databricks_repo_path}/Inzynierka_databricks/ecommerce/notebooks/gold/nb_dim_sales_context
             base_parameters:

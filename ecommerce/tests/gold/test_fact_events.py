@@ -22,17 +22,21 @@ SILVER_EVENTS_SCHEMA = StructType(
 SILVER_SESSIONS_SCHEMA = StructType(
     [
         StructField("SESSION_ID", StringType(), True),
-        StructField("USER_SURROGATE_KEY", IntegerType(), True),
+        StructField("SESSION_START", StringType(), True),
+        StructField("USER_ID", StringType(), True),
     ]
 )
 
 SILVER_USERS_SCHEMA = StructType(
     [
         StructField("USER_SURROGATE_KEY", IntegerType(), True),
+        StructField("USER_ID", StringType(), True),
         StructField("CITY", StringType(), True),
         StructField("STATE", StringType(), True),
         StructField("COUNTRY", StringType(), True),
         StructField("ZIP_CODE", StringType(), True),
+        StructField("VALID_FROM", StringType(), True),
+        StructField("VALID_TO", StringType(), True),
     ]
 )
 
@@ -102,7 +106,6 @@ EXPECTED_COLUMNS = [
     "PRODUCT_SURROGATE_KEY",
     "EVENT_TYPE_KEY",
     "EVENT_ID",
-    "SESSION_ID",
     "EVENT_SEQUENCE_IN_SESSION",
     "TIME_ON_STEP_SECONDS",
     "PRODUCT_PRICE_AT_EVENT",
@@ -133,7 +136,7 @@ def test_prepare_fact_events_schema_and_empty_input(spark: SparkSession) -> None
 
 
 def test_prepare_fact_events_sequencing_and_scd2_joins(spark: SparkSession) -> None:
-    """Checks intra-session event sequencing, step dwell time, and SCD2 product lookup.
+    """Checks intra-session event sequencing, dwell time, and SCD2 user and product lookups.
     Args:
         spark: Active SparkSession fixture.
     """
@@ -145,10 +148,22 @@ def test_prepare_fact_events_sequencing_and_scd2_joins(spark: SparkSession) -> N
         schema=SILVER_EVENTS_SCHEMA,
     )
     silver_sessions = spark.createDataFrame(
-        [("SESS-1", 99)], schema=SILVER_SESSIONS_SCHEMA
+        [("SESS-1", "2025-01-01 09:59:00", "CUST-0000000099")],
+        schema=SILVER_SESSIONS_SCHEMA,
     )
     silver_users = spark.createDataFrame(
-        [(99, "Warsaw", "Mazowieckie", "Poland", "00-001")],
+        [
+            (
+                99,
+                "CUST-0000000099",
+                "Warsaw",
+                "Mazowieckie",
+                "Poland",
+                "00-001",
+                "2024-01-01 00:00:00",
+                None,
+            )
+        ],
         schema=SILVER_USERS_SCHEMA,
     )
     dim_date = spark.createDataFrame([("2025-01-01", 20250101)], schema=DIM_DATE_SCHEMA)
@@ -217,16 +232,38 @@ def test_prepare_fact_events_no_fanout_on_zip_and_scd_boundary(
         schema=SILVER_EVENTS_SCHEMA,
     )
     silver_sessions = spark.createDataFrame(
-        [("SESS-1", 99)], schema=SILVER_SESSIONS_SCHEMA
+        [("SESS-1", "2025-01-01 10:00:00", "CUST-0000000099")],
+        schema=SILVER_SESSIONS_SCHEMA,
     )
     silver_users = spark.createDataFrame(
-        [(99, "Warsaw", "Mazowieckie", "Poland", "00-002")],
+        [
+            (
+                98,
+                "CUST-0000000099",
+                "Warsaw",
+                "Mazowieckie",
+                "Poland",
+                "00-001",
+                "2024-01-01 00:00:00",
+                "2025-01-01 10:00:00",
+            ),
+            (
+                99,
+                "CUST-0000000099",
+                "Warsaw",
+                "Mazowieckie",
+                "Poland",
+                "00-002",
+                "2025-01-01 10:00:00",
+                None,
+            ),
+        ],
         schema=SILVER_USERS_SCHEMA,
     )
     dim_date = spark.createDataFrame([("2025-01-01", 20250101)], schema=DIM_DATE_SCHEMA)
     dim_time = spark.createDataFrame([(10, 0, 30, 100030)], schema=DIM_TIME_SCHEMA)
     dim_session = spark.createDataFrame([("SESS-1", 101)], schema=DIM_SESSION_SCHEMA)
-    dim_user = spark.createDataFrame([(99,)], schema=DIM_USER_SCHEMA)
+    dim_user = spark.createDataFrame([(98,), (99,)], schema=DIM_USER_SCHEMA)
     dim_geography = spark.createDataFrame(
         [
             ("Warsaw", "Mazowieckie", "Poland", "00-001", 55),
@@ -258,5 +295,6 @@ def test_prepare_fact_events_no_fanout_on_zip_and_scd_boundary(
     rows = result_df.collect()
 
     assert len(rows) == 1
+    assert rows[0]["USER_SURROGATE_KEY"] == 99
     assert rows[0]["PRODUCT_SURROGATE_KEY"] == 2
     assert rows[0]["GEOGRAPHY_KEY"] == 56

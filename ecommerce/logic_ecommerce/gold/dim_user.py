@@ -31,7 +31,6 @@ def prepare_dim_user_data(silver_users: DataFrame) -> DataFrame:
     return silver_users.select(
         col("USER_SURROGATE_KEY"),
         col("USER_ID"),
-        col("CUSTOMER_UNIQUE_ID"),
         col("FIRST_NAME"),
         col("LAST_NAME"),
         col("EMAIL"),

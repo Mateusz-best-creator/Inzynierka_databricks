@@ -65,6 +65,7 @@ EXPECTED_COLUMNS = [
     "CREATED_AT",
     "VALID_FROM",
     "VALID_TO",
+    "IS_CURRENT",
     "IS_ACTIVE",
     "CATEGORY_ID",
 ]
@@ -86,7 +87,7 @@ def test_prepare_products_schema_and_empty_input(spark: SparkSession) -> None:
 
 
 def test_prepare_products_scd2_time_slicing(spark: SparkSession) -> None:
-    """Checks SCD2 timeline slicing across asynchronous pricing and inventory changes.
+    """Checks SCD2 timeline slicing, IS_CURRENT flag, and business IS_ACTIVE retention.
     Args:
         spark: Active SparkSession fixture.
     """
@@ -149,16 +150,22 @@ def test_prepare_products_scd2_time_slicing(spark: SparkSession) -> None:
     assert len(rows) == 3
     assert rows[0]["VALID_FROM"] == "2025-01-01 00:00:00"
     assert rows[0]["VALID_TO"] == "2025-02-01 00:00:00"
+    assert rows[0]["IS_CURRENT"] == 0
+    assert rows[0]["IS_ACTIVE"] == 1
     assert rows[0]["BASE_PRICE"] == pytest.approx(100.0)
     assert rows[0]["STOCK_QUANTITY"] == 50
 
     assert rows[1]["VALID_FROM"] == "2025-02-01 00:00:00"
     assert rows[1]["VALID_TO"] == "2025-03-01 00:00:00"
+    assert rows[1]["IS_CURRENT"] == 0
+    assert rows[1]["IS_ACTIVE"] == 1
     assert rows[1]["BASE_PRICE"] == pytest.approx(100.0)
     assert rows[1]["STOCK_QUANTITY"] == 30
 
     assert rows[2]["VALID_FROM"] == "2025-03-01 00:00:00"
     assert rows[2]["VALID_TO"] is None
+    assert rows[2]["IS_CURRENT"] == 1
+    assert rows[2]["IS_ACTIVE"] == 1
     assert rows[2]["BASE_PRICE"] == pytest.approx(120.0)
     assert rows[2]["STOCK_QUANTITY"] == 30
 
@@ -215,9 +222,11 @@ def test_prepare_products_sanitization_and_gap_healing(spark: SparkSession) -> N
     assert len(rows) == 2
     assert rows[0]["PRODUCT_NAME"] == "Unknown Product"
     assert rows[0]["VALID_TO"] == "2025-01-30 00:00:00"
+    assert rows[0]["IS_CURRENT"] == 0
     assert rows[0]["BASE_PRICE"] == pytest.approx(250.0)
     assert rows[0]["COST_PRICE"] == pytest.approx(100.0)
     assert rows[0]["WEIGHT_G"] == pytest.approx(800.0)
     assert rows[0]["LENGTH_CM"] == pytest.approx(30.0)
     assert rows[0]["STOCK_QUANTITY"] == 15
+    assert rows[1]["IS_CURRENT"] == 1
     assert rows[1]["BASE_PRICE"] == pytest.approx(300.0)

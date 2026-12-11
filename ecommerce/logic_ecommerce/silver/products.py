@@ -28,7 +28,8 @@ def prepare_products_data(
         product_pricing_history: Raw bronze product pricing history DataFrame.
         product_inventory: Raw bronze product inventory and dimensions DataFrame.
     Returns:
-        Silver products DataFrame with continuous validity intervals, sanitized metrics, and surrogate keys.
+        Silver products DataFrame with continuous validity intervals, IS_CURRENT SCD2 flag,
+        business IS_ACTIVE flag, sanitized metrics, and surrogate keys.
     """
     price_win = Window.partitionBy("product_id").orderBy("valid_from")
     pricing_healed = product_pricing_history.withColumn(
@@ -150,6 +151,9 @@ def prepare_products_data(
             col("c.product_created_at").alias("CREATED_AT"),
             col("ot.valid_from").alias("VALID_FROM"),
             col("ot.valid_to").alias("VALID_TO"),
+            when(col("ot.valid_to").isNull(), lit(1))
+            .otherwise(lit(0))
+            .alias("IS_CURRENT"),
             col("c.is_active").cast(IntegerType()).alias("IS_ACTIVE"),
             col("c.category_id").alias("CATEGORY_ID"),
         )
