@@ -65,7 +65,6 @@ USERS_SCHEMA = StructType(
 EXPECTED_COLUMNS = [
     "USER_SURROGATE_KEY",
     "USER_ID",
-    "CUSTOMER_UNIQUE_ID",
     "FIRST_NAME",
     "LAST_NAME",
     "EMAIL",
@@ -80,7 +79,7 @@ EXPECTED_COLUMNS = [
     "CREATED_AT",
     "VALID_FROM",
     "VALID_TO",
-    "IS_ACTIVE",
+    "IS_CURRENT",
 ]
 
 
@@ -103,7 +102,7 @@ def test_join_users_schema_and_empty_input(spark: SparkSession) -> None:
 
 
 def test_join_users_scd2_timeline_slicing(spark: SparkSession) -> None:
-    """Checks SCD2 timeline slicing and active flags when a user changes location.
+    """Checks SCD2 timeline slicing, CUST- ID formatting, and IS_CURRENT flags on location change.
     Args:
         spark: Active SparkSession fixture.
     """
@@ -115,26 +114,33 @@ def test_join_users_scd2_timeline_slicing(spark: SparkSession) -> None:
         schema=LOCATIONS_SCHEMA,
     )
     contacts_df = spark.createDataFrame(
-        [("USR-1", "jan@example.com", "123456789")],
+        [("0000000001", "jan@example.com", "123456789")],
         schema=CONTACTS_SCHEMA,
     )
     profiles_df = spark.createDataFrame(
-        [("USR-1", "Jan", "Kowalski", "1999-05-10", "M")],
+        [("0000000001", "Jan", "Kowalski", "1999-05-10", "M")],
         schema=PROFILES_SCHEMA,
     )
     users_df = spark.createDataFrame(
-        [("USR-1", "CUST-UNQ-1", "2025-01-01 00:00:00")],
+        [("0000000001", "CUST-0000000001", "2025-01-01 00:00:00")],
         schema=USERS_SCHEMA,
     )
     user_locations_df = spark.createDataFrame(
         [
-            (1, "USR-1", "LOC-1", "2025-01-01 00:00:00", "2025-06-01 00:00:00", 0),
-            (2, "USR-1", "LOC-2", "2025-06-01 00:00:00", None, 1),
+            (
+                1,
+                "0000000001",
+                "LOC-1",
+                "2025-01-01 00:00:00",
+                "2025-06-01 00:00:00",
+                0,
+            ),
+            (2, "0000000001", "LOC-2", "2025-06-01 00:00:00", None, 1),
         ],
         schema=USER_LOCATIONS_SCHEMA,
     )
     status_df = spark.createDataFrame(
-        [("ST-1", "USR-1", "ACTIVE", "Initial", "2025-01-01 00:00:00", None, 1)],
+        [("ST-1", "0000000001", "ACTIVE", "Initial", "2025-01-01 00:00:00", None, 1)],
         schema=STATUS_SCHEMA,
     )
 
@@ -149,33 +155,35 @@ def test_join_users_scd2_timeline_slicing(spark: SparkSession) -> None:
     rows = sorted(result_df.collect(), key=lambda r: r["VALID_FROM"])
 
     assert len(rows) == 2
+    assert rows[0]["USER_ID"] == "CUST-0000000001"
     assert rows[0]["CITY"] == "Gdansk"
     assert rows[0]["VALID_FROM"] == "2025-01-01 00:00:00"
     assert rows[0]["VALID_TO"] == "2025-06-01 00:00:00"
-    assert rows[0]["IS_ACTIVE"] == 0
+    assert rows[0]["IS_CURRENT"] == 0
 
+    assert rows[1]["USER_ID"] == "CUST-0000000001"
     assert rows[1]["CITY"] == "Warszawa"
     assert rows[1]["VALID_FROM"] == "2025-06-01 00:00:00"
     assert rows[1]["VALID_TO"] is None
-    assert rows[1]["IS_ACTIVE"] == 1
+    assert rows[1]["IS_CURRENT"] == 1
 
 
 def test_join_users_contact_sanitization(spark: SparkSession) -> None:
-    """Checks email and phone cleanup and nullification of invalid contact values.
+    """Checks email/phone cleanup, invalid contact nullification, and USER_ID normalization.
     Args:
         spark: Active SparkSession fixture.
     """
     users_df = spark.createDataFrame(
         [
-            ("USR-1", "C-1", "2025-01-01 00:00:00"),
-            ("USR-2", "C-2", "2025-01-01 00:00:00"),
+            ("1", "CUST-0000000001", "2025-01-01 00:00:00"),
+            ("2.0", "CUST-0000000002", "2025-01-01 00:00:00"),
         ],
         schema=USERS_SCHEMA,
     )
     contacts_df = spark.createDataFrame(
         [
-            ("USR-1", " jan@@example.com ", " 123-456-789 "),
-            ("USR-2", "broken_email_no_at", "123"),
+            ("1", " jan@@example.com ", " 123-456-789 "),
+            ("2.0", "broken_email_no_at", "123"),
         ],
         schema=CONTACTS_SCHEMA,
     )
@@ -190,7 +198,7 @@ def test_join_users_contact_sanitization(spark: SparkSession) -> None:
     )
     rows = {r["USER_ID"]: r for r in result_df.collect()}
 
-    assert rows["USR-1"]["EMAIL"] == "jan@example.com"
-    assert rows["USR-1"]["PHONE"] == "123-456-789"
-    assert rows["USR-2"]["EMAIL"] is None
-    assert rows["USR-2"]["PHONE"] is None
+    assert rows["CUST-0000000001"]["EMAIL"] == "jan@example.com"
+    assert rows["CUST-0000000001"]["PHONE"] == "123-456-789"
+    assert rows["CUST-0000000002"]["EMAIL"] is None
+    assert rows["CUST-0000000002"]["PHONE"] is None

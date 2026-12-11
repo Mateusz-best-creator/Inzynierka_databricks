@@ -6,7 +6,6 @@ from ecommerce.logic_ecommerce.gold.dim_date import prepare_dim_date_data
 EXPECTED_COLUMNS = [
     "DATE_KEY",
     "FULL_DATE",
-    "DAY",
     "MONTH",
     "QUARTER",
     "YEAR",
@@ -31,7 +30,7 @@ def test_prepare_dim_date_schema_and_range(spark: SparkSession) -> None:
 
 
 def test_prepare_dim_date_iso_weekday_and_weekend_flags(spark: SparkSession) -> None:
-    """Checks ISO day-of-week numbering, quarter labels, and weekend flags.
+    """Checks ISO day-of-week numbering, day of month, quarter labels, and weekend flags.
     Args:
         spark: Active SparkSession fixture.
     """
@@ -41,6 +40,7 @@ def test_prepare_dim_date_iso_weekday_and_weekend_flags(spark: SparkSession) -> 
     rows = {row["FULL_DATE"]: row for row in result_df.collect()}
 
     monday = rows[datetime.date(2025, 5, 5)]
+    assert monday["DAY_OF_MONTH"] == 5
     assert monday["DAY_OF_WEEK"] == 1
     assert monday["IS_WEEKEND"] == 0
     assert monday["QUARTER"] == "Q2"

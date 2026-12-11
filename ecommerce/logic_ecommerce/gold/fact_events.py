@@ -34,8 +34,8 @@ def prepare_fact_events_data(
     """Builds the clickstream fact table with session sequencing, dwell times, and dimension keys.
     Args:
         silver_events: Silver event_clickstream DataFrame.
-        silver_sessions: Silver sessions DataFrame.
-        silver_users: Silver users DataFrame used for geography lookup.
+        silver_sessions: Silver sessions DataFrame with natural USER_ID foreign key.
+        silver_users: Silver SCD2 users DataFrame used for point-in-time user and geography lookup.
         dim_date: Gold dim_date DataFrame.
         dim_time: Gold dim_time DataFrame.
         dim_session: Gold dim_session DataFrame.
@@ -77,6 +77,8 @@ def prepare_fact_events_data(
     if has_user_zip:
         user_select_cols.append(col("su.ZIP_CODE"))
 
+    user_ref_ts = coalesce(col("ss.SESSION_START"), col("e.EVENT_TIME"))
+
     events_enriched = (
         events_seq.alias("e")
         .join(
@@ -86,7 +88,9 @@ def prepare_fact_events_data(
         )
         .join(
             silver_users.alias("su"),
-            col("ss.USER_SURROGATE_KEY") == col("su.USER_SURROGATE_KEY"),
+            (col("ss.USER_ID") == col("su.USER_ID"))
+            & (user_ref_ts >= col("su.VALID_FROM"))
+            & ((user_ref_ts < col("su.VALID_TO")) | col("su.VALID_TO").isNull()),
             "left",
         )
         .select(*user_select_cols)
@@ -161,7 +165,6 @@ def prepare_fact_events_data(
         col("dp.PRODUCT_SURROGATE_KEY"),
         col("det.EVENT_TYPE_KEY"),
         col("f.EVENT_ID"),
-        col("f.SESSION_ID"),
         col("f.EVENT_SEQUENCE_IN_SESSION"),
         col("f.TIME_ON_STEP_SECONDS"),
         col("dp.BASE_PRICE").alias("PRODUCT_PRICE_AT_EVENT"),

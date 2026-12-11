@@ -32,7 +32,7 @@ SILVER_ORDERS_SCHEMA = StructType(
         StructField("SHIPPED_TIMESTAMP", StringType(), True),
         StructField("DELIVERED_TIMESTAMP", StringType(), True),
         StructField("SESSION_ID", StringType(), True),
-        StructField("USER_SURROGATE_KEY", IntegerType(), True),
+        StructField("USER_ID", StringType(), True),
     ]
 )
 
@@ -47,10 +47,13 @@ SILVER_PAYMENTS_SCHEMA = StructType(
 SILVER_USERS_SCHEMA = StructType(
     [
         StructField("USER_SURROGATE_KEY", IntegerType(), True),
+        StructField("USER_ID", StringType(), True),
         StructField("CITY", StringType(), True),
         StructField("STATE", StringType(), True),
         StructField("COUNTRY", StringType(), True),
         StructField("ZIP_CODE", StringType(), True),
+        StructField("VALID_FROM", StringType(), True),
+        StructField("VALID_TO", StringType(), True),
     ]
 )
 
@@ -187,7 +190,7 @@ def test_prepare_fact_sales_schema_and_empty_input(spark: SparkSession) -> None:
 def test_prepare_fact_sales_financial_metrics_and_aggregations(
     spark: SparkSession,
 ) -> None:
-    """Checks line-item amounts, profit margin, payment aggregations, and fulfillment timings.
+    """Checks per-unit discount scaling, line amounts, profit margin, payments, and SLA timings.
     Args:
         spark: Active SparkSession fixture.
     """
@@ -207,7 +210,7 @@ def test_prepare_fact_sales_financial_metrics_and_aggregations(
                 "2025-01-02 10:30:00",
                 "2025-01-04 10:30:00",
                 "SESS-1",
-                99,
+                "CUST-0000000099",
             )
         ],
         schema=SILVER_ORDERS_SCHEMA,
@@ -217,7 +220,18 @@ def test_prepare_fact_sales_financial_metrics_and_aggregations(
         schema=SILVER_PAYMENTS_SCHEMA,
     )
     silver_users = spark.createDataFrame(
-        [(99, "Warsaw", "Maz", "PL", "00-001")],
+        [
+            (
+                99,
+                "CUST-0000000099",
+                "Warsaw",
+                "Maz",
+                "PL",
+                "00-001",
+                "2024-01-01 00:00:00",
+                None,
+            )
+        ],
         schema=SILVER_USERS_SCHEMA,
     )
     dim_date = spark.createDataFrame([("2025-01-01", 20250101)], schema=DIM_DATE_SCHEMA)
@@ -273,9 +287,11 @@ def test_prepare_fact_sales_financial_metrics_and_aggregations(
     assert row["PAYMENT_INSTALLMENTS_COUNT"] == 3
     assert row["PAYMENT_METHODS_USED_COUNT"] == 2
     assert row["GROSS_ITEM_AMOUNT"] == pytest.approx(200.0)
-    assert row["NET_ITEM_AMOUNT"] == pytest.approx(190.0)
-    assert row["TOTAL_LINE_AMOUNT"] == pytest.approx(205.0)
-    assert float(row["NET_PROFIT_MARGIN"]) == pytest.approx(0.47, 0.01)
+    assert row["DISCOUNT_AMOUNT"] == pytest.approx(20.0)
+    assert row["NET_ITEM_AMOUNT"] == pytest.approx(180.0)
+    assert row["FREIGHT_VALUE"] == pytest.approx(15.0)
+    assert row["TOTAL_LINE_AMOUNT"] == pytest.approx(195.0)
+    assert float(row["NET_PROFIT_MARGIN"]) == pytest.approx(0.44, 0.01)
 
     assert row["MINUTES_TO_PAY"] == 30
     assert row["HOURS_TO_PROCESS"] == 24
@@ -283,17 +299,22 @@ def test_prepare_fact_sales_financial_metrics_and_aggregations(
     assert float(row["TOTAL_FULFILLMENT_DAYS"]) == pytest.approx(3.02, 0.01)
 
     assert row["ORDER_DATE_KEY"] == 20250101
+    assert row["USER_SURROGATE_KEY"] == 99
+    assert row["GEOGRAPHY_KEY"] == 55
     assert row["PRODUCT_SURROGATE_KEY"] == 1
     assert row["PAYMENT_TYPE_KEY"] == 1
 
 
 def test_prepare_fact_sales_no_fanout_and_physical_metrics(spark: SparkSession) -> None:
-    """Checks anti-fanout joins on multi-tier dimensions and weight, volume, and processing KPIs.
+    """Checks anti-fanout SCD2 joins, proportional freight allocation, and physical KPIs.
     Args:
         spark: Active SparkSession fixture.
     """
     silver_order_items = spark.createDataFrame(
-        [("ORD-2", 1, "PROD-2", 3, 50.0, 0.0)],
+        [
+            ("ORD-2", 1, "PROD-2", 3, 50.0, 0.0),
+            ("ORD-2", 2, "PROD-2", 1, 75.0, 0.0),
+        ],
         schema=SILVER_ORDER_ITEMS_SCHEMA,
     )
     silver_orders = spark.createDataFrame(
@@ -308,7 +329,7 @@ def test_prepare_fact_sales_no_fanout_and_physical_metrics(spark: SparkSession) 
                 "2025-01-02 02:15:00",
                 "2025-01-03 02:15:00",
                 "SESS-2",
-                99,
+                "CUST-0000000099",
             )
         ],
         schema=SILVER_ORDERS_SCHEMA,
@@ -318,13 +339,34 @@ def test_prepare_fact_sales_no_fanout_and_physical_metrics(spark: SparkSession) 
         schema=SILVER_PAYMENTS_SCHEMA,
     )
     silver_users = spark.createDataFrame(
-        [(99, "Warsaw", "Maz", "PL", "00-002")],
+        [
+            (
+                98,
+                "CUST-0000000099",
+                "Warsaw",
+                "Maz",
+                "PL",
+                "00-001",
+                "2024-01-01 00:00:00",
+                "2025-01-01 10:00:00",
+            ),
+            (
+                99,
+                "CUST-0000000099",
+                "Warsaw",
+                "Maz",
+                "PL",
+                "00-002",
+                "2025-01-01 10:00:00",
+                None,
+            ),
+        ],
         schema=SILVER_USERS_SCHEMA,
     )
     dim_date = spark.createDataFrame([("2025-01-01", 20250101)], schema=DIM_DATE_SCHEMA)
     dim_time = spark.createDataFrame([(10, 0, 0, 100000)], schema=DIM_TIME_SCHEMA)
     dim_session = spark.createDataFrame([("SESS-2", 102)], schema=DIM_SESSION_SCHEMA)
-    dim_user = spark.createDataFrame([(99,)], schema=DIM_USER_SCHEMA)
+    dim_user = spark.createDataFrame([(98,), (99,)], schema=DIM_USER_SCHEMA)
     dim_geography = spark.createDataFrame(
         [
             ("Warsaw", "Maz", "PL", "00-001", 55),
@@ -380,13 +422,23 @@ def test_prepare_fact_sales_no_fanout_and_physical_metrics(spark: SparkSession) 
         dim_sales_context=dim_sales_context,
     )
 
-    rows = result_df.collect()
-    assert len(rows) == 1
+    rows = {r["ITEM_SEQUENCE"]: r for r in result_df.collect()}
+    assert len(rows) == 2
 
-    row = rows[0]
-    assert row["PAYMENT_TYPE_KEY"] == 3
-    assert row["GEOGRAPHY_KEY"] == 56
-    assert row["HOURS_TO_PROCESS"] == 4
-    assert row["HOURS_TO_SHIP"] == 12
-    assert row["TOTAL_ITEM_WEIGHT_G"] == 600
-    assert row["TOTAL_ITEM_VOLUME_CM3"] == 600
+    item1 = rows[1]
+    item2 = rows[2]
+
+    assert item1["USER_SURROGATE_KEY"] == 99
+    assert item1["PAYMENT_TYPE_KEY"] == 3
+    assert item1["GEOGRAPHY_KEY"] == 56
+    assert item1["HOURS_TO_PROCESS"] == 4
+    assert item1["HOURS_TO_SHIP"] == 12
+    assert item1["TOTAL_ITEM_WEIGHT_G"] == 600
+    assert item1["TOTAL_ITEM_VOLUME_CM3"] == 600
+
+    # Proportional freight allocation: 150/225 -> 6.67, 75/225 -> 3.33, exact sum 10.00
+    assert item1["FREIGHT_VALUE"] == pytest.approx(6.67)
+    assert item2["FREIGHT_VALUE"] == pytest.approx(3.33)
+    assert item1["FREIGHT_VALUE"] + item2["FREIGHT_VALUE"] == pytest.approx(10.0)
+    assert item1["TOTAL_LINE_AMOUNT"] == pytest.approx(156.67)
+    assert item2["TOTAL_LINE_AMOUNT"] == pytest.approx(78.33)

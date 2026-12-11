@@ -7,7 +7,6 @@ USERS_SCHEMA = StructType(
     [
         StructField("USER_SURROGATE_KEY", IntegerType(), True),
         StructField("USER_ID", StringType(), True),
-        StructField("CUSTOMER_UNIQUE_ID", StringType(), True),
         StructField("FIRST_NAME", StringType(), True),
         StructField("LAST_NAME", StringType(), True),
         StructField("EMAIL", StringType(), True),
@@ -24,7 +23,6 @@ USERS_SCHEMA = StructType(
 EXPECTED_COLUMNS = [
     "USER_SURROGATE_KEY",
     "USER_ID",
-    "CUSTOMER_UNIQUE_ID",
     "FIRST_NAME",
     "LAST_NAME",
     "EMAIL",
@@ -62,8 +60,7 @@ def test_prepare_dim_user_age_groups_and_scd_status(spark: SparkSession) -> None
         [
             (
                 1,
-                "U1",
-                "C1",
+                "CUST-0000000001",
                 "A",
                 "B",
                 "a@b",
@@ -77,8 +74,7 @@ def test_prepare_dim_user_age_groups_and_scd_status(spark: SparkSession) -> None
             ),
             (
                 2,
-                "U2",
-                "C2",
+                "CUST-0000000002",
                 "C",
                 "D",
                 "c@d",
@@ -92,8 +88,7 @@ def test_prepare_dim_user_age_groups_and_scd_status(spark: SparkSession) -> None
             ),
             (
                 3,
-                "U3",
-                "C3",
+                "CUST-0000000003",
                 "E",
                 "F",
                 "e@f",
@@ -107,8 +102,7 @@ def test_prepare_dim_user_age_groups_and_scd_status(spark: SparkSession) -> None
             ),
             (
                 4,
-                "U4",
-                "C4",
+                "CUST-0000000004",
                 "G",
                 "H",
                 "g@h",
@@ -122,8 +116,7 @@ def test_prepare_dim_user_age_groups_and_scd_status(spark: SparkSession) -> None
             ),
             (
                 5,
-                "U5",
-                "C5",
+                "CUST-0000000005",
                 "I",
                 "J",
                 "i@j",
@@ -143,11 +136,11 @@ def test_prepare_dim_user_age_groups_and_scd_status(spark: SparkSession) -> None
     rows = {r["USER_ID"]: r for r in result_df.collect()}
 
     assert len(rows) == 5
-    assert rows["U1"]["SCD_RECORD_STATUS"] == "Current"
-    assert rows["U2"]["SCD_RECORD_STATUS"] == "Historical"
+    assert rows["CUST-0000000001"]["SCD_RECORD_STATUS"] == "Current"
+    assert rows["CUST-0000000002"]["SCD_RECORD_STATUS"] == "Historical"
 
-    assert rows["U1"]["AGE_GROUP"] == "18-24"
-    assert rows["U2"]["AGE_GROUP"] == "25-34"
-    assert rows["U3"]["AGE_GROUP"] == "35-49"
-    assert rows["U4"]["AGE_GROUP"] == "50+"
-    assert rows["U5"]["AGE_GROUP"] == "Unknown"
+    assert rows["CUST-0000000001"]["AGE_GROUP"] == "18-24"
+    assert rows["CUST-0000000002"]["AGE_GROUP"] == "25-34"
+    assert rows["CUST-0000000003"]["AGE_GROUP"] == "35-49"
+    assert rows["CUST-0000000004"]["AGE_GROUP"] == "50+"
+    assert rows["CUST-0000000005"]["AGE_GROUP"] == "Unknown"

@@ -1,18 +1,52 @@
-from pyspark.sql import DataFrame, SparkSession
+from pyspark.sql import Column, DataFrame, SparkSession
 from pyspark.sql.functions import (
     col,
+    concat,
     lead,
     length,
     lit,
+    lpad,
     regexp_replace,
     row_number,
     trim,
+    upper,
     when,
 )
 from pyspark.sql.window import Window
 
 from ecommerce.common_functions.config_utils import get_config, set_logger
 from ecommerce.common_functions.delta_utils import create_table, optimize_vacuum_table
+
+
+def normalize_user_id(user_id_col: Column) -> Column:
+    """Standardizes raw user identifiers to the CUST-XXXXXXXXXX business key format."""
+    cleaned = upper(trim(user_id_col))
+    return (
+        when(
+            cleaned.isNull() | cleaned.isin("", "NAN", "NONE", "NULL"),
+            lit(None).cast("string"),
+        )
+        .when(
+            cleaned.rlike(r"^CUST-\d+(\.0)?$"),
+            concat(
+                lit("CUST-"),
+                lpad(
+                    regexp_replace(regexp_replace(cleaned, r"^CUST-", ""), r"\.0$", ""),
+                    10,
+                    "0",
+                ),
+            ),
+        )
+        .when(
+            cleaned.rlike(r"^\d+(\.0)?$"),
+            concat(
+                lit("CUST-"),
+                lpad(regexp_replace(cleaned, r"\.0$", ""), 10, "0"),
+            ),
+        )
+        .when(cleaned.startswith("CUST-"), cleaned)
+        .otherwise(concat(lit("CUST-"), cleaned))
+    )
 
 
 def join_users_data(
@@ -32,7 +66,8 @@ def join_users_data(
         user_status_history: Raw bronze user account status history DataFrame.
         users: Raw bronze core users DataFrame.
     Returns:
-        Silver users DataFrame with continuous SCD2 validity intervals, cleaned contacts, and surrogate keys.
+        Silver users DataFrame with continuous SCD2 validity intervals, IS_CURRENT flag,
+        standardized CUST-prefixed USER_ID, cleaned contacts, and surrogate keys.
     """
 
     loc_from = user_locations.select(
@@ -121,8 +156,7 @@ def join_users_data(
         )
         .select(
             row_number().over(surrogate_window).alias("USER_SURROGATE_KEY"),
-            col("u.user_id").alias("USER_ID"),
-            col("u.customer_unique_id").alias("CUSTOMER_UNIQUE_ID"),
+            normalize_user_id(col("u.user_id")).alias("USER_ID"),
             col("pr.first_name").alias("FIRST_NAME"),
             col("pr.last_name").alias("LAST_NAME"),
             valid_email_expr.alias("EMAIL"),
@@ -139,7 +173,7 @@ def join_users_data(
             col("ot.valid_to").alias("VALID_TO"),
             when(col("ot.valid_to").isNull(), lit(1))
             .otherwise(lit(0))
-            .alias("IS_ACTIVE"),
+            .alias("IS_CURRENT"),
         )
     )
 

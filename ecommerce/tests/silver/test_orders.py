@@ -8,10 +8,7 @@ from pyspark.sql.types import (
     StructType,
 )
 
-from ecommerce.logic_ecommerce.silver.orders import (
-    add_date_columns,
-    prepare_orders_data,
-)
+from ecommerce.logic_ecommerce.silver.orders import prepare_orders_data
 
 ORDERS_SCHEMA = StructType(
     [
@@ -55,15 +52,6 @@ PRICING_SCHEMA = StructType(
     ]
 )
 
-USERS_SCHEMA = StructType(
-    [
-        StructField("user_surrogate_key", IntegerType(), True),
-        StructField("user_id", StringType(), True),
-        StructField("valid_from", StringType(), True),
-        StructField("valid_to", StringType(), True),
-    ]
-)
-
 EXPECTED_COLUMNS = [
     "ORDER_SURROGATE_KEY",
     "ORDER_ID",
@@ -77,38 +65,34 @@ EXPECTED_COLUMNS = [
     "SHIPPED_TIMESTAMP",
     "DELIVERED_TIMESTAMP",
     "SESSION_ID",
-    "USER_SURROGATE_KEY",
+    "USER_ID",
 ]
 
 
 def test_prepare_orders_schema_and_empty_input(spark: SparkSession) -> None:
-    """Checks silver orders output schema, empty input handling, and date column addition.
+    """Checks silver orders output schema and empty input handling.
     Args:
         spark: Active SparkSession fixture.
     """
-    joined_df = prepare_orders_data(
+    result_df = prepare_orders_data(
         orders=spark.createDataFrame([], schema=ORDERS_SCHEMA),
         order_details=spark.createDataFrame([], schema=DETAILS_SCHEMA),
         order_status_history=spark.createDataFrame([], schema=STATUS_SCHEMA),
         order_items=spark.createDataFrame([], schema=ITEMS_SCHEMA),
         order_item_pricing=spark.createDataFrame([], schema=PRICING_SCHEMA),
-        silver_users=spark.createDataFrame([], schema=USERS_SCHEMA),
     )
 
-    assert joined_df.columns == EXPECTED_COLUMNS
-    assert joined_df.count() == 0
-
-    with_dates_df = add_date_columns(joined_df)
-    assert with_dates_df.columns == EXPECTED_COLUMNS + ["YEAR", "MONTH", "QUARTER"]
+    assert result_df.columns == EXPECTED_COLUMNS
+    assert result_df.count() == 0
 
 
 def test_prepare_orders_calculations_and_status_pivots(spark: SparkSession) -> None:
-    """Checks order totals, milestone timestamp pivoting, and SCD2 user key lookup.
+    """Checks order totals, milestone timestamp pivoting, and natural USER_ID formatting.
     Args:
         spark: Active SparkSession fixture.
     """
     orders_df = spark.createDataFrame(
-        [("ORD-100", "USR-10", "SESS-10", "2025-03-10 12:00:00")],
+        [("ORD-100", "0000000010", "SESS-10", "2025-03-10 12:00:00")],
         schema=ORDERS_SCHEMA,
     )
     order_details_df = spark.createDataFrame(
@@ -137,10 +121,6 @@ def test_prepare_orders_calculations_and_status_pivots(spark: SparkSession) -> N
         ],
         schema=PRICING_SCHEMA,
     )
-    silver_users_df = spark.createDataFrame(
-        [(99, "USR-10", "2025-01-01 00:00:00", None)],
-        schema=USERS_SCHEMA,
-    )
 
     result_df = prepare_orders_data(
         orders=orders_df,
@@ -148,7 +128,6 @@ def test_prepare_orders_calculations_and_status_pivots(spark: SparkSession) -> N
         order_status_history=order_status_df,
         order_items=order_items_df,
         order_item_pricing=order_pricing_df,
-        silver_users=silver_users_df,
     )
     row = result_df.collect()[0]
 
@@ -156,7 +135,7 @@ def test_prepare_orders_calculations_and_status_pivots(spark: SparkSession) -> N
     assert row["TOTAL_AMOUNT"] == pytest.approx(240.0)
     assert row["FREIGHT_VALUE"] == pytest.approx(10.0)
     assert row["SHIPPING_METHOD"] == "EXPRESS"
-    assert row["USER_SURROGATE_KEY"] == 99
+    assert row["USER_ID"] == "CUST-0000000010"
     assert row["PENDING_PAYMENT_TIMESTAMP"] == "2025-03-10 12:01:00"
     assert row["PAID_TIMESTAMP"] == "2025-03-10 12:05:00"
     assert row["SHIPPED_TIMESTAMP"] == "2025-03-11 08:00:00"
@@ -170,8 +149,8 @@ def test_prepare_orders_sanitization_and_missing_details(spark: SparkSession) ->
     """
     orders_df = spark.createDataFrame(
         [
-            ("ORD-ERR", "USR-1", "SESS-1", "1900-01-01 00:00:00"),
-            ("ORD-EMPTY", "USR-1", "SESS-2", "2025-05-02 11:00:00"),
+            ("ORD-ERR", "77.0", "SESS-1", "1900-01-01 00:00:00"),
+            ("ORD-EMPTY", None, "SESS-2", "2025-05-02 11:00:00"),
         ],
         schema=ORDERS_SCHEMA,
     )
@@ -195,10 +174,6 @@ def test_prepare_orders_sanitization_and_missing_details(spark: SparkSession) ->
         [("ITEM-1", -50.0, -5.0)],
         schema=PRICING_SCHEMA,
     )
-    silver_users_df = spark.createDataFrame(
-        [(77, "USR-1", "2025-01-01 00:00:00", None)],
-        schema=USERS_SCHEMA,
-    )
 
     result_df = prepare_orders_data(
         orders=orders_df,
@@ -206,60 +181,51 @@ def test_prepare_orders_sanitization_and_missing_details(spark: SparkSession) ->
         order_status_history=order_status_df,
         order_items=order_items_df,
         order_item_pricing=order_pricing_df,
-        silver_users=silver_users_df,
     )
     rows = {row["ORDER_ID"]: row for row in result_df.collect()}
 
     err_row = rows["ORD-ERR"]
     assert err_row["CREATED_AT_TIMESTAMP"] == "2025-04-10 10:01:00"
-    assert err_row["USER_SURROGATE_KEY"] == 77
+    assert err_row["USER_ID"] == "CUST-0000000077"
     assert err_row["PAID_TIMESTAMP"] == "2025-04-10 10:05:00"
     assert err_row["SHIPPED_TIMESTAMP"] == "2025-04-11 15:00:00"
     assert err_row["FREIGHT_VALUE"] == pytest.approx(15.0)
     assert err_row["TOTAL_AMOUNT"] == pytest.approx(105.0)
 
     empty_row = rows["ORD-EMPTY"]
+    assert empty_row["USER_ID"] is None
     assert empty_row["SHIPPING_METHOD"] is None
     assert empty_row["FREIGHT_VALUE"] == pytest.approx(0.0)
     assert empty_row["TOTAL_AMOUNT"] == pytest.approx(0.0)
 
 
-def test_add_date_columns_quarters_and_formatting(spark: SparkSession) -> None:
-    """Checks YEAR, zero-padded MONTH, and QUARTER derivation across all quarters and nulls.
+def test_prepare_orders_user_id_normalization(spark: SparkSession) -> None:
+    """Checks Excel float stripping, zero-padding to CUST-XXXXXXXXXX, and guest null handling.
     Args:
         spark: Active SparkSession fixture.
     """
-    schema = StructType(
+    orders_df = spark.createDataFrame(
         [
-            StructField("ORDER_ID", StringType(), True),
-            StructField("CREATED_AT_TIMESTAMP", StringType(), True),
-        ]
-    )
-    sample_df = spark.createDataFrame(
-        [
-            ("O1", "2025-02-15 10:00:00"),
-            ("O2", "2025-05-15 10:00:00"),
-            ("O3", "2025-08-15 10:00:00"),
-            ("O4", "2025-11-15 10:00:00"),
-            ("O5", None),
+            ("O1", "42", "S1", "2025-02-15 10:00:00"),
+            ("O2", " 123.0 ", "S2", "2025-05-15 10:00:00"),
+            ("O3", "cust-7", "S3", "2025-08-15 10:00:00"),
+            ("O4", "nan", "S4", "2025-11-15 10:00:00"),
+            ("O5", "", "S5", "2025-11-16 10:00:00"),
         ],
-        schema=schema,
+        schema=ORDERS_SCHEMA,
     )
 
-    result_df = add_date_columns(sample_df)
+    result_df = prepare_orders_data(
+        orders=orders_df,
+        order_details=spark.createDataFrame([], schema=DETAILS_SCHEMA),
+        order_status_history=spark.createDataFrame([], schema=STATUS_SCHEMA),
+        order_items=spark.createDataFrame([], schema=ITEMS_SCHEMA),
+        order_item_pricing=spark.createDataFrame([], schema=PRICING_SCHEMA),
+    )
     rows = {row["ORDER_ID"]: row for row in result_df.collect()}
 
-    assert rows["O1"]["YEAR"] == 2025
-    assert rows["O1"]["MONTH"] == "02"
-    assert rows["O1"]["QUARTER"] == "Q1"
-
-    assert rows["O2"]["MONTH"] == "05"
-    assert rows["O2"]["QUARTER"] == "Q2"
-
-    assert rows["O3"]["MONTH"] == "08"
-    assert rows["O3"]["QUARTER"] == "Q3"
-
-    assert rows["O4"]["MONTH"] == "11"
-    assert rows["O4"]["QUARTER"] == "Q4"
-
-    assert rows["O5"]["QUARTER"] == "INCORRECT_DATE"
+    assert rows["O1"]["USER_ID"] == "CUST-0000000042"
+    assert rows["O2"]["USER_ID"] == "CUST-0000000123"
+    assert rows["O3"]["USER_ID"] == "CUST-0000000007"
+    assert rows["O4"]["USER_ID"] is None
+    assert rows["O5"]["USER_ID"] is None

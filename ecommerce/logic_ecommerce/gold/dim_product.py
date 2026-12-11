@@ -1,6 +1,5 @@
 from pyspark.sql import DataFrame, SparkSession
-from pyspark.sql.functions import coalesce, col, lit, row_number, when
-from pyspark.sql.window import Window
+from pyspark.sql.functions import coalesce, col, lit, when
 
 from ecommerce.common_functions.config_utils import get_config, set_logger
 from ecommerce.common_functions.delta_utils import create_table, optimize_vacuum_table
@@ -14,7 +13,7 @@ def prepare_dim_product_data(
         silver_products: Silver SCD2 products DataFrame.
         silver_categories: Silver categories DataFrame.
     Returns:
-        Gold dim_product DataFrame with parent categories, tier flags, and PRODUCT_SURROGATE_KEY.
+        Gold dim_product DataFrame with parent categories, tier flags, and existing product surrogate keys.
     """
 
     cat_df = silver_categories.alias("c")
@@ -104,10 +103,8 @@ def prepare_dim_product_data(
         )
     )
 
-    surrogate_window = Window.orderBy("sp.PRODUCT_ID", "sp.VALID_FROM")
-
     return dim_product_logic.select(
-        row_number().over(surrogate_window).alias("PRODUCT_SURROGATE_KEY"),
+        col("sp.PRODUCT_SURROGATE_KEY"),
         col("sp.PRODUCT_ID"),
         col("sp.PRODUCT_NAME"),
         col("sp.BRAND"),
