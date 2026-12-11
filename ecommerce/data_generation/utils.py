@@ -29,8 +29,6 @@ DEFAULT_STATE = "California"
 DEFAULT_FALLBACK_PRICE = 50.0
 INELIGIBLE_USER_STATUSES = ("INACTIVE", "SUSPENDED", "BANNED", "DELETED")
 
-print("[INIT] Building pre-cached string pools...")
-
 POOL_FIRST_MALE = [fake.first_name_male() for _ in range(POOL_SIZE // 2)]
 POOL_FIRST_FEMALE = [fake.first_name_female() for _ in range(POOL_SIZE // 2)]
 POOL_FIRST_NEUTRAL = [fake.first_name() for _ in range(POOL_SIZE // 5)]
@@ -210,40 +208,42 @@ def build_user_state_lookup(
     Returns:
         Dictionary mapping user_id to a list of state validity periods.
     """
-    loc_state_map = {loc["location_id"]: loc["state"] for loc in location_table}
-    user_locs: dict[str, list[dict]] = {}
+    location_state_map = {
+        location["location_id"]: location["state"] for location in location_table
+    }
+    user_locations: dict[str, list[dict]] = {}
     for ul in user_location_table:
-        user_locs.setdefault(ul["user_id"], []).append(
+        user_locations.setdefault(ul["user_id"], []).append(
             {
                 "valid_from": ul["valid_from"],
                 "valid_to": ul["valid_to"],
-                "state": loc_state_map.get(str(ul["location_id"]), DEFAULT_STATE),
+                "state": location_state_map.get(str(ul["location_id"]), DEFAULT_STATE),
             }
         )
-    return user_locs
+    return user_locations
 
 
 def get_user_state_at_date(
-    user_id: str, order_date: datetime, user_locs_map: dict[str, list[dict]]
+    user_id: str, order_date: datetime, user_locations_map: dict[str, list[dict]]
 ) -> str:
     """Finds a user's US state at a given order date.
 
     Args:
         user_id: Target user ID.
         order_date: Date and time of the order.
-        user_locs_map: Lookup dictionary returned by build_user_state_lookup.
+        user_locations_map: Lookup dictionary returned by build_user_state_lookup.
 
     Returns:
         Active US state name at order_date, or DEFAULT_STATE if none is found.
     """
-    if user_id not in user_locs_map:
+    if user_id not in user_locations_map:
         return DEFAULT_STATE
-    for period in user_locs_map[user_id]:
+    for period in user_locations_map[user_id]:
         if period["valid_from"] <= order_date and (
             period["valid_to"] is None or order_date < period["valid_to"]
         ):
             return period["state"]
-    return user_locs_map[user_id][-1]["state"]
+    return user_locations_map[user_id][-1]["state"]
 
 
 def build_user_status_lookup(
@@ -296,7 +296,7 @@ def is_user_eligible_to_order_at_date(
 def calculate_freight_value(
     state: str, shipping_method: str, total_weight_g: float
 ) -> float:
-    """Calculates shipping cost from destination state, shipping method, and weight.
+    """Calculates shipping cost based on destination state, shipping method, and weight.
 
     Args:
         state: Destination US state name.
@@ -312,6 +312,49 @@ def calculate_freight_value(
     weight_cost = (total_weight_g / 1000.0) * config.FREIGHT_PER_KG
     multiplier = config.SHIPPING_MULTIPLIERS.get(shipping_method, 1.0)
     return round((base_cost + weight_cost) * multiplier, 2)
+
+
+def build_product_lookups(
+    product_catalog: list[dict], product_pricing: list[dict]
+) -> tuple[dict[str, tuple], dict[str, tuple]]:
+    """Builds sorted lookup structures for fast product status and price checks.
+
+    Args:
+        product_catalog: Product catalog history records.
+        product_pricing: Product pricing history records.
+
+    Returns:
+        Tuple of (catalog_bisect, pricing_bisect) dictionaries keyed by product_id.
+    """
+    catalog_lookup: dict[str, list[tuple]] = {}
+    for row in product_catalog:
+        product_id = row["product_id"]
+        if product_id not in catalog_lookup:
+            catalog_lookup[product_id] = []
+        catalog_lookup[product_id].append(
+            (row["valid_from"], row["valid_to"], row["is_active"])
+        )
+
+    catalog_bisect: dict[str, tuple] = {}
+    for product_id, periods in catalog_lookup.items():
+        periods.sort(key=lambda x: x[0])
+        catalog_bisect[product_id] = ([p[0] for p in periods], periods)
+
+    pricing_lookup: dict[str, list[tuple]] = {}
+    for row in product_pricing:
+        product_id = row["product_id"]
+        if product_id not in pricing_lookup:
+            pricing_lookup[product_id] = []
+        pricing_lookup[product_id].append(
+            (row["valid_from"], row["valid_to"], row["price"])
+        )
+
+    pricing_bisect: dict[str, tuple] = {}
+    for product_id, periods in pricing_lookup.items():
+        periods.sort(key=lambda x: x[0])
+        pricing_bisect[product_id] = ([p[0] for p in periods], periods)
+
+    return catalog_bisect, pricing_bisect
 
 
 def is_product_active_at_date(
@@ -336,47 +379,6 @@ def is_product_active_at_date(
         if valid_to is None or order_date < valid_to:
             return is_active == 1
     return periods[-1][2] == 1
-
-
-def build_product_lookups(
-    product_catalog: list[dict], product_pricing: list[dict]
-) -> tuple[dict[str, tuple], dict[str, tuple]]:
-    """Builds sorted lookup structures for fast product status and price checks.
-
-    Args:
-        product_catalog: Product catalog history records.
-        product_pricing: Product pricing history records.
-
-    Returns:
-        Tuple of (catalog_bisect, pricing_bisect) dictionaries keyed by product_id.
-    """
-    catalog_lookup: dict[str, list[tuple]] = {}
-    for row in product_catalog:
-        p_id = row["product_id"]
-        if p_id not in catalog_lookup:
-            catalog_lookup[p_id] = []
-        catalog_lookup[p_id].append(
-            (row["valid_from"], row["valid_to"], row["is_active"])
-        )
-
-    catalog_bisect: dict[str, tuple] = {}
-    for p_id, periods in catalog_lookup.items():
-        periods.sort(key=lambda x: x[0])
-        catalog_bisect[p_id] = ([p[0] for p in periods], periods)
-
-    pricing_lookup: dict[str, list[tuple]] = {}
-    for row in product_pricing:
-        p_id = row["product_id"]
-        if p_id not in pricing_lookup:
-            pricing_lookup[p_id] = []
-        pricing_lookup[p_id].append((row["valid_from"], row["valid_to"], row["price"]))
-
-    pricing_bisect: dict[str, tuple] = {}
-    for p_id, periods in pricing_lookup.items():
-        periods.sort(key=lambda x: x[0])
-        pricing_bisect[p_id] = ([p[0] for p in periods], periods)
-
-    return catalog_bisect, pricing_bisect
 
 
 def get_historical_price(

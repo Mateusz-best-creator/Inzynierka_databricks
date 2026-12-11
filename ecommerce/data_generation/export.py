@@ -5,7 +5,7 @@ import pandas as pd
 from utils import format_csv_value
 
 
-def _to_dataframe(data: list[dict]) -> pd.DataFrame:
+def to_dataframe(data: list[dict]) -> pd.DataFrame:
     """Converts a list of record dictionaries into a DataFrame.
 
     Casts datetime columns to microsecond precision (datetime64[us]) to ensure
@@ -58,15 +58,15 @@ def write_json_file(destination: str, data: list[dict]) -> None:
     serialized_data = []
     for row in data:
         new_row = {}
-        for k, v in row.items():
-            if isinstance(v, (datetime, date)):
-                new_row[k] = (
-                    v.strftime("%Y-%m-%d %H:%M:%S")
-                    if isinstance(v, datetime)
-                    else v.strftime("%Y-%m-%d")
+        for key, value in row.items():
+            if isinstance(value, (datetime, date)):
+                new_row[key] = (
+                    value.strftime("%Y-%m-%d %H:%M:%S")
+                    if isinstance(value, datetime)
+                    else value.strftime("%Y-%m-%d")
                 )
             else:
-                new_row[k] = v
+                new_row[key] = value
         serialized_data.append(new_row)
 
     with open(destination, "w", encoding="utf-8") as file:
@@ -82,7 +82,7 @@ def write_parquet_file(destination: str, data: list[dict]) -> None:
     """
     if not data:
         return
-    df = _to_dataframe(data)
+    df = to_dataframe(data)
     df.to_parquet(destination, index=False)
 
 
@@ -95,5 +95,5 @@ def write_excel_file(destination: str, data: list[dict]) -> None:
     """
     if not data:
         return
-    df = _to_dataframe(data)
+    df = to_dataframe(data)
     df.to_excel(destination, index=False)

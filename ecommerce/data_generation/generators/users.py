@@ -227,25 +227,31 @@ def append_user_locations(
         user_created_at: Account creation timestamp.
         terminal_date: Timestamp when the account was banned or deleted, if any.
     """
-    num_loc_versions = random.choices([1, 2, 3], weights=LOCATION_VERSION_WEIGHTS)[0]
-    loc_dates = utils.generate_scd2_timeline(user_created_at, num_loc_versions)
+    number_of_location_versions = random.choices(
+        [1, 2, 3], weights=LOCATION_VERSION_WEIGHTS
+    )[0]
+    location_dates = utils.generate_scd2_timeline(
+        user_created_at, number_of_location_versions
+    )
 
     if terminal_date:
-        loc_dates = [d for d in loc_dates if d < terminal_date]
-        if not loc_dates:
-            loc_dates = [user_created_at]
+        location_dates = [d for d in location_dates if d < terminal_date]
+        if not location_dates:
+            location_dates = [user_created_at]
 
-    loc_ids = random.sample(range(1, config.NUMBER_OF_LOCATIONS + 1), len(loc_dates))
+    location_ids = random.sample(
+        range(1, config.NUMBER_OF_LOCATIONS + 1), len(location_dates)
+    )
 
-    for j in range(len(loc_dates)):
-        is_last = j == len(loc_dates) - 1
+    for j in range(len(location_dates)):
+        is_last = j == len(location_dates) - 1
         user_location_table.append(
             {
                 "id": len(user_location_table) + 1,
                 "user_id": user_id,
-                "location_id": str(loc_ids[j]),
-                "valid_from": loc_dates[j],
-                "valid_to": None if is_last else loc_dates[j + 1],
+                "location_id": str(location_ids[j]),
+                "valid_from": location_dates[j],
+                "valid_to": None if is_last else location_dates[j + 1],
                 "is_current": 1 if is_last else 0,
             }
         )

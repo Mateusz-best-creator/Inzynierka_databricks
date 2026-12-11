@@ -1,7 +1,7 @@
 """Generates synthetic payment detail records and SCD Type 2 payment status logs.
 
 Simulates single and multi-method split payments per order, credit card
-installment plans, and payment gateway status transitions.
+installments, and payment gateway status transitions.
 """
 
 from datetime import datetime
@@ -15,19 +15,19 @@ INSTALLMENT_WEIGHTS = [40, 15, 15, 15, 15]
 INITIAL_FAILURE_RATE = 0.08
 
 
-def _split_payment_values(total_value: float, num_payments: int) -> list[float]:
+def split_payment_values(total_value: float, number_of_payments: int) -> list[float]:
     """Splits an order's total payment amount across 1 to 3 payment methods.
 
     Args:
         total_value: Total order amount to allocate.
-        num_payments: Number of separate payment transactions (1, 2, or 3).
+        number_of_payments: Number of separate payment transactions (1, 2, or 3).
 
     Returns:
         List of rounded payment amounts summing to total_value.
     """
-    if num_payments == 1:
+    if number_of_payments == 1:
         return [total_value]
-    if num_payments == 2:
+    if number_of_payments == 2:
         first_val = round(total_value * random.uniform(0.15, 0.50), 2)
         return [first_val, round(total_value - first_val, 2)]
 
@@ -40,7 +40,7 @@ def _split_payment_values(total_value: float, num_payments: int) -> list[float]:
     ]
 
 
-def _append_payment_history(
+def append_payment_history(
     history: list[dict],
     payment_id: str,
     payment_date: datetime,
@@ -119,32 +119,32 @@ def generate_payments_domain_tables(
         payment_date = order["payment_started_at"]
         end_time = order["paid_at"]
 
-        num_payments = random.choices(SPLIT_COUNTS, weights=SPLIT_WEIGHTS)[0]
-        values = _split_payment_values(total_value, num_payments)
-        order_payment_types = random.sample(PAYMENT_TYPES, num_payments)
+        number_of_payments = random.choices(SPLIT_COUNTS, weights=SPLIT_WEIGHTS)[0]
+        values = split_payment_values(total_value, number_of_payments)
+        order_payment_types = random.sample(PAYMENT_TYPES, number_of_payments)
 
-        for seq in range(1, num_payments + 1):
-            pay_id = f"PAY-{len(details) + 1}"
-            p_type = order_payment_types[seq - 1]
-            val = values[seq - 1]
+        for sequence in range(1, number_of_payments + 1):
+            payment_id = f"PAY-{len(details) + 1}"
+            payment_type = order_payment_types[sequence - 1]
+            value = values[sequence - 1]
 
             installments = (
                 random.choices(INSTALLMENT_OPTIONS, weights=INSTALLMENT_WEIGHTS)[0]
-                if p_type == "CREDIT_CARD"
+                if payment_type == "CREDIT_CARD"
                 else 1
             )
 
             details.append(
                 {
-                    "payment_id": pay_id,
+                    "payment_id": payment_id,
                     "order_id": order_id,
-                    "payment_sequential": seq,
-                    "payment_type": p_type,
+                    "payment_sequential": sequence,
+                    "payment_type": payment_type,
                     "payment_installments": installments,
-                    "payment_value": val,
+                    "payment_value": value,
                 }
             )
 
-            _append_payment_history(history, pay_id, payment_date, end_time)
+            append_payment_history(history, payment_id, payment_date, end_time)
 
     return details, history

@@ -73,7 +73,9 @@ def generate_order_status_history(
         ("SHIPPED", shipped_at),
         ("DELIVERED", delivered_at),
     ]
-    timeline = [(status, ts) for status, ts in timeline if ts <= config.NOW]
+    timeline = [
+        (status, timestamp) for status, timestamp in timeline if timestamp <= config.NOW
+    ]
 
     history: list[dict] = []
     for i, (status, valid_from) in enumerate(timeline):
@@ -90,10 +92,10 @@ def generate_order_status_history(
     return history
 
 
-def _sample_candidate_products(
+def sample_candidate_products(
     all_product_ids: list[str],
     created_at: datetime,
-    num_items: int,
+    number_of_items: int,
     catalog_bisect: dict[str, tuple],
     pricing_bisect: dict[str, tuple],
 ) -> list[str]:
@@ -102,38 +104,40 @@ def _sample_candidate_products(
     Args:
         all_product_ids: Pool of all indexed product IDs.
         created_at: Order timestamp used to check catalog status and price.
-        num_items: Number of line items to sample for the order.
+        number_of_items: Number of line items to sample for the order.
         catalog_bisect: Pre-indexed catalog lookup from utils.build_product_lookups.
         pricing_bisect: Pre-indexed pricing lookup from utils.build_product_lookups.
 
     Returns:
-        List of selected product IDs of length num_items.
+        List of selected product IDs of length number_of_items.
     """
     raw_candidates = random.sample(
         all_product_ids, min(CANDIDATE_SAMPLE_SIZE, len(all_product_ids))
     )
-    candidate_pids = [
-        p_id
-        for p_id in raw_candidates
-        if utils.is_product_active_at_date(p_id, created_at, catalog_bisect)
+    candidate_product_ids = [
+        product_id
+        for product_id in raw_candidates
+        if utils.is_product_active_at_date(product_id, created_at, catalog_bisect)
     ]
 
-    if not candidate_pids:
-        candidate_pids = [
-            p_id
-            for p_id in all_product_ids
-            if utils.is_product_active_at_date(p_id, created_at, catalog_bisect)
+    if not candidate_product_ids:
+        candidate_product_ids = [
+            product_id
+            for product_id in all_product_ids
+            if utils.is_product_active_at_date(product_id, created_at, catalog_bisect)
         ]
 
-    cand_prices = [
-        utils.get_historical_price(p_id, created_at, pricing_bisect)
-        for p_id in candidate_pids
+    candidate_prices = [
+        utils.get_historical_price(product_id, created_at, pricing_bisect)
+        for product_id in candidate_product_ids
     ]
-    cand_weights = [1.0 / (p**0.5) for p in cand_prices]
-    return random.choices(candidate_pids, weights=cand_weights, k=num_items)
+    candidate_weights = [1.0 / (price**0.5) for price in candidate_prices]
+    return random.choices(
+        candidate_product_ids, weights=candidate_weights, k=number_of_items
+    )
 
 
-def _append_order_items(
+def append_order_items(
     order_id: str,
     created_at: datetime,
     selected_products: list[str],
@@ -165,7 +169,7 @@ def _append_order_items(
     total_weight_g = 0
     order_items_meta: list[dict] = []
 
-    for seq, product_id in enumerate(selected_products, start=1):
+    for sequence, product_id in enumerate(selected_products, start=1):
         order_item_id = f"ORDER-ITEM-{str(global_item_counter).zfill(12)}"
         global_item_counter += 1
 
@@ -182,7 +186,7 @@ def _append_order_items(
             {
                 "order_item_id": order_item_id,
                 "order_id": order_id,
-                "order_item_seq": seq,
+                "order_item_seq": sequence,
                 "product_id": product_id,
                 "quantity": quantity,
             }
@@ -216,7 +220,7 @@ def generate_orders_data(
     list[dict],
     list[dict],
 ]:
-    """Generates all order domain tables and downstream payment/session metadata.
+    """Generates all order domain tables and payment metadata.
 
     Args:
         users_table: User dimension records.
@@ -240,7 +244,9 @@ def generate_orders_data(
     order_payment_info: list[dict] = []
     order_purchase_meta: list[dict] = []
 
-    user_locs_map = utils.build_user_state_lookup(user_location_table, location_table)
+    user_locations_map = utils.build_user_state_lookup(
+        user_location_table, location_table
+    )
     user_status_map = utils.build_user_status_lookup(user_status_history_table)
     catalog_bisect, pricing_bisect = utils.build_product_lookups(
         product_catalog, product_pricing
@@ -257,7 +263,7 @@ def generate_orders_data(
     batch_shipping_indices = np.random.choice(
         len(SHIPPING_METHODS), size=config.NUMBER_OF_ORDERS, p=SHIPPING_METHOD_WEIGHTS
     )
-    batch_num_items = np.random.choice(
+    batch_number_of_items = np.random.choice(
         ITEM_COUNT_OPTIONS, size=config.NUMBER_OF_ORDERS, p=ITEM_COUNT_WEIGHTS
     )
     batch_discount_rates = np.random.choice(
@@ -269,10 +275,10 @@ def generate_orders_data(
     ]
     random.shuffle(user_weights)
 
-    user_probs = np.array(user_weights, dtype=np.float64)
-    user_probs /= user_probs.sum()
+    user_probabilities = np.array(user_weights, dtype=np.float64)
+    user_probabilities /= user_probabilities.sum()
     pre_drawn_user_indices = np.random.choice(
-        len(user_ids), size=config.NUMBER_OF_ORDERS * 2, p=user_probs
+        len(user_ids), size=config.NUMBER_OF_ORDERS * 2, p=user_probabilities
     )
     user_draw_pointer = 0
 
@@ -286,7 +292,7 @@ def generate_orders_data(
         while True:
             if user_draw_pointer >= len(pre_drawn_user_indices):
                 pre_drawn_user_indices = np.random.choice(
-                    len(user_ids), size=config.NUMBER_OF_ORDERS, p=user_probs
+                    len(user_ids), size=config.NUMBER_OF_ORDERS, p=user_probabilities
                 )
                 user_draw_pointer = 0
 
@@ -323,10 +329,10 @@ def generate_orders_data(
             )
             global_status_history_counter += 1
 
-        selected_products = _sample_candidate_products(
+        selected_products = sample_candidate_products(
             all_product_ids,
             created_at,
-            int(batch_num_items[i]),
+            int(batch_number_of_items[i]),
             catalog_bisect,
             pricing_bisect,
         )
@@ -337,7 +343,7 @@ def generate_orders_data(
             items_value,
             total_weight_g,
             order_items_meta,
-        ) = _append_order_items(
+        ) = append_order_items(
             order_id,
             created_at,
             selected_products,
@@ -349,7 +355,7 @@ def generate_orders_data(
             order_item_pricing_table,
         )
 
-        state = utils.get_user_state_at_date(user_id, created_at, user_locs_map)
+        state = utils.get_user_state_at_date(user_id, created_at, user_locations_map)
         freight_value = utils.calculate_freight_value(
             state, shipping_method, total_weight_g
         )
