@@ -92,7 +92,9 @@ def append_event_sequence(
             current_time,
             event_type,
         )
-        current_time += timedelta(seconds=random.randint(min_step_seconds, max_step_seconds))
+        current_time += timedelta(
+            seconds=random.randint(min_step_seconds, max_step_seconds)
+        )
     return event_counter
 
 
@@ -104,7 +106,7 @@ def generate_sessions_and_clickstreams(
     """Generates chronological orders, sessions, and clickstream event tables.
 
     Builds one session per order in order_purchase_meta and non-converting sessions across four
-    behavioral archetypes, then sorts all sessions chronologically and returns 
+    behavioral archetypes, then sorts all sessions chronologically and returns
     their detailed clickstream events and session information.
 
     Args:
@@ -153,9 +155,7 @@ def generate_sessions_and_clickstreams(
         session_start = utils.random_date(
             config.FOUNDATION_END, config.NOW - timedelta(hours=1)
         )
-        archetype = random.choices(
-            SESSION_ARCHETYPES, weights=SESSION_WEIGHTS
-        )[0]
+        archetype = random.choices(SESSION_ARCHETYPES, weights=SESSION_WEIGHTS)[0]
 
         if archetype == "bounce":
             duration_seconds = random.randint(2, 9)
@@ -238,7 +238,9 @@ def generate_sessions_and_clickstreams(
 
             total_span = max(
                 len(planned_events),
-                int((session["session_end"] - session["session_start"]).total_seconds()),
+                int(
+                    (session["session_end"] - session["session_start"]).total_seconds()
+                ),
             )
             step_seconds = max(1, total_span // len(planned_events))
             current_time = session["session_start"]
@@ -339,7 +341,9 @@ def generate_sessions_and_clickstreams(
                         weights=[20, 35, 15, 10, 10, 10],
                     )[0]
                     product_id = (
-                        random.choice(unique_product_ids) if event_type != "search" else ""
+                        random.choice(unique_product_ids)
+                        if event_type != "search"
+                        else ""
                     )
                     event_counter = append_event(
                         clickstream_table,

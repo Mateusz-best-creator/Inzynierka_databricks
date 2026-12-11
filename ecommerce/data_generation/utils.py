@@ -208,7 +208,9 @@ def build_user_state_lookup(
     Returns:
         Dictionary mapping user_id to a list of state validity periods.
     """
-    location_state_map = {location["location_id"]: location["state"] for location in location_table}
+    location_state_map = {
+        location["location_id"]: location["state"] for location in location_table
+    }
     user_locations: dict[str, list[dict]] = {}
     for ul in user_location_table:
         user_locations.setdefault(ul["user_id"], []).append(
@@ -280,7 +282,9 @@ def is_user_eligible_to_order_at_date(
     if user_id not in user_status_map:
         return True
     for row in user_status_map[user_id]:
-        if row["valid_from"] <= order_date and (row["valid_to"] is None or order_date < row["valid_to"]):    
+        if row["valid_from"] <= order_date and (
+            row["valid_to"] is None or order_date < row["valid_to"]
+        ):
             if row["status"] in ("INACTIVE", "SUSPENDED", "BANNED", "DELETED"):
                 return False
             return True
@@ -308,6 +312,7 @@ def calculate_freight_value(
     weight_cost = (total_weight_g / 1000.0) * config.FREIGHT_PER_KG
     multiplier = config.SHIPPING_MULTIPLIERS.get(shipping_method, 1.0)
     return round((base_cost + weight_cost) * multiplier, 2)
+
 
 def build_product_lookups(
     product_catalog: list[dict], product_pricing: list[dict]
@@ -340,7 +345,9 @@ def build_product_lookups(
         product_id = row["product_id"]
         if product_id not in pricing_lookup:
             pricing_lookup[product_id] = []
-        pricing_lookup[product_id].append((row["valid_from"], row["valid_to"], row["price"]))
+        pricing_lookup[product_id].append(
+            (row["valid_from"], row["valid_to"], row["price"])
+        )
 
     pricing_bisect: dict[str, tuple] = {}
     for product_id, periods in pricing_lookup.items():
@@ -372,6 +379,7 @@ def is_product_active_at_date(
         if valid_to is None or order_date < valid_to:
             return is_active == 1
     return periods[-1][2] == 1
+
 
 def get_historical_price(
     product_id: str, order_date: datetime, pricing_bisect: dict[str, tuple]

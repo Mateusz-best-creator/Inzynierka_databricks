@@ -227,15 +227,21 @@ def append_user_locations(
         user_created_at: Account creation timestamp.
         terminal_date: Timestamp when the account was banned or deleted, if any.
     """
-    number_of_location_versions = random.choices([1, 2, 3], weights=LOCATION_VERSION_WEIGHTS)[0]
-    location_dates = utils.generate_scd2_timeline(user_created_at, number_of_location_versions)
+    number_of_location_versions = random.choices(
+        [1, 2, 3], weights=LOCATION_VERSION_WEIGHTS
+    )[0]
+    location_dates = utils.generate_scd2_timeline(
+        user_created_at, number_of_location_versions
+    )
 
     if terminal_date:
         location_dates = [d for d in location_dates if d < terminal_date]
         if not location_dates:
             location_dates = [user_created_at]
 
-    location_ids = random.sample(range(1, config.NUMBER_OF_LOCATIONS + 1), len(location_dates))
+    location_ids = random.sample(
+        range(1, config.NUMBER_OF_LOCATIONS + 1), len(location_dates)
+    )
 
     for j in range(len(location_dates)):
         is_last = j == len(location_dates) - 1

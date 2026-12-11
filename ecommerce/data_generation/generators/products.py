@@ -72,6 +72,7 @@ def generate_categories_table() -> tuple[list[dict], dict[str, str]]:
 
     return categories, category_mapping
 
+
 def generate_physical_specs(subcategory_name: str) -> tuple[int, int, int, int]:
     """Generates realistic weight and package dimensions for a subcategory.
 
@@ -123,7 +124,8 @@ def append_catalog_versions(
     category_dates = utils.generate_scd2_timeline(created_at, random.randint(1, 3))
     number_of_category_versions = len(category_dates)
     discontinued = (
-        random.random() < config.DISCONTINUATION_RATE and number_of_category_versions > 1
+        random.random() < config.DISCONTINUATION_RATE
+        and number_of_category_versions > 1
     )
     discontinuation_date: datetime | None = None
 

@@ -24,6 +24,7 @@ from generators.products import (
 from generators.users import generate_users_data
 from errors import inject_incorrect_data
 
+
 def main() -> None:
     """Executes the end-to-end synthetic e-commerce data generation pipeline.
     Also handles optional error injection and multi-format exports to disk.
@@ -31,10 +32,12 @@ def main() -> None:
     os.makedirs(config.OUTPUT_DIRECTORY, exist_ok=True)
 
     # 1. Foundation Domains
-    users, profiles, contacts, locations_history, locations, status_history = generate_users_data()
+    users, profiles, contacts, locations_history, locations, status_history = (
+        generate_users_data()
+    )
     categories, category_mapping = generate_categories_table()
-    products_catalog, product_inventory, product_pricing = generate_products_domain_tables(
-        config.NUMBER_OF_PRODUCTS, category_mapping
+    products_catalog, product_inventory, product_pricing = (
+        generate_products_domain_tables(config.NUMBER_OF_PRODUCTS, category_mapping)
     )
 
     # 2. Orders & Purchase Metadata
@@ -47,7 +50,13 @@ def main() -> None:
         order_payment_info,
         order_purchase_meta,
     ) = generate_orders_data(
-        users, products_catalog, product_pricing, product_inventory, locations_history, locations, status_history
+        users,
+        products_catalog,
+        product_pricing,
+        product_inventory,
+        locations_history,
+        locations,
+        status_history,
     )
 
     # 3. Web Sessions & Clickstreams
@@ -56,7 +65,9 @@ def main() -> None:
     )
 
     # 4. Payments & Audit Logs
-    payment_details, payment_history = generate_payments_domain_tables(order_payment_info)
+    payment_details, payment_history = generate_payments_domain_tables(
+        order_payment_info
+    )
 
     # 5. Error Injection Toggle
     if config.INJECT_ERRORS:

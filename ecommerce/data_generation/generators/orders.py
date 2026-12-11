@@ -73,7 +73,9 @@ def generate_order_status_history(
         ("SHIPPED", shipped_at),
         ("DELIVERED", delivered_at),
     ]
-    timeline = [(status, timestamp) for status, timestamp in timeline if timestamp <= config.NOW]
+    timeline = [
+        (status, timestamp) for status, timestamp in timeline if timestamp <= config.NOW
+    ]
 
     history: list[dict] = []
     for i, (status, valid_from) in enumerate(timeline):
@@ -130,7 +132,9 @@ def sample_candidate_products(
         for product_id in candidate_product_ids
     ]
     candidate_weights = [1.0 / (price**0.5) for price in candidate_prices]
-    return random.choices(candidate_product_ids, weights=candidate_weights, k=number_of_items)
+    return random.choices(
+        candidate_product_ids, weights=candidate_weights, k=number_of_items
+    )
 
 
 def append_order_items(
@@ -240,7 +244,9 @@ def generate_orders_data(
     order_payment_info: list[dict] = []
     order_purchase_meta: list[dict] = []
 
-    user_locations_map = utils.build_user_state_lookup(user_location_table, location_table)
+    user_locations_map = utils.build_user_state_lookup(
+        user_location_table, location_table
+    )
     user_status_map = utils.build_user_status_lookup(user_status_history_table)
     catalog_bisect, pricing_bisect = utils.build_product_lookups(
         product_catalog, product_pricing
