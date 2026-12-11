@@ -49,7 +49,18 @@ def set_logger(log_level: int = logging.INFO) -> logging.Logger:
 
 
 def get_root_path(start_path: str | None = None, marker: str = "databricks.yml") -> str:
-    """Finds the project root directory containing marker or ecommerce/table_properties."""
+    """Finds the project root directory containing the marker file or table properties folder.
+
+    Args:
+        start_path: Optional starting file or directory path to search upwards from.
+        marker: Name of the marker file used to identify the project root.
+
+    Returns:
+        Full path to the resolved project root directory.
+
+    Raises:
+        ValueError: If neither the marker file nor the table properties directory is found.
+    """
     module_root = Path(__file__).resolve().parent.parent.parent
     candidates = [module_root]
     if start_path:
