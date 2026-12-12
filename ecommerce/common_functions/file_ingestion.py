@@ -134,7 +134,6 @@ def read_excel_file(
 
     df = pd_read_excel(stream, dtype=string_cols)
 
-    # NaN / NaT / pd.NA -> None, as plain Python objects
     df = df.astype(object).where(df.notna(), None)
     records = df.to_dict(orient="records")
 
@@ -148,7 +147,7 @@ def read_excel_file(
                 return value
             return pd.to_datetime(value).to_pydatetime()
         if isinstance(data_type, DateType):
-            if isinstance(value, datetime):  # also covers pd.Timestamp
+            if isinstance(value, datetime):
                 return value.date()
             if isinstance(value, date):
                 return value

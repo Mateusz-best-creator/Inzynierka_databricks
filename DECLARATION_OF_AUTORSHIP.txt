@@ -1,0 +1,12 @@
+DECLARATION OF AUTHORSHIP AND AI USAGE
+
+I hereby declare that this engineering thesis and the accompanying source code represent my own original work, developed independently, except where explicitly stated otherwise.
+
+Regarding the use of Artificial Intelligence (AI) tools:
+- AI assistance was strictly limited to the generation of docstrings (documentation strings) within the source code.
+
+- These AI-generated docstrings were used exclusively to describe function logic, parameters, return values, and raised exceptions.
+
+- AI tools were not involved in the design, architecture, algorithm development, debugging, or implementation of any other part of the codebase.
+
+- All AI-generated documentation has been thoroughly reviewed, verified, and validated by the author to ensure technical accuracy and consistency with the project code.
